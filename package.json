@@ -1,0 +1,11 @@
+{
+  "name": "poker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "sim": "node tools/sim.js",
+    "gen": "node tools/gen-equity.js && node tools/gen-pushfold.js"
+  }
+}
