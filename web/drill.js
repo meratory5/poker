@@ -7,6 +7,7 @@ import { DRILL_STACKS, BANDS, makeSpot, grade, roleFreq, roleRange, explain, loa
 import { MULTI_N, makeSpot6, grade6, spotText6, posName, tableGain, addMulti } from '../src/ai/drill6.js';
 import { pushFold6 } from '../src/ai/tables.js';
 import { RIVER_STACKS, gradeRiver, actLabel, histText, addRiver, CLOSE_RIVER, MIX_RIVER } from '../src/ai/drill-river.js';
+import { gradeTurn, addTurn, turnHistText } from '../src/ai/drill-turn.js';
 import { PRE_STACKS, PRE_GROUPS, gradePre, pathText, addPre, CLOSE_PRE, MIX_PRE } from '../src/ai/drill-pre.js';
 
 const $ = id => document.getElementById(id);
@@ -25,12 +26,13 @@ let rv = null, rvWait = false, rvErr = null, rvId = 0;   // rv = リバーの問
 let rvWorker = null;
 try { if (typeof Worker === 'function') rvWorker = new Worker(new URL('./drill-worker.js', import.meta.url), { type: 'module' }); } catch { rvWorker = null; }
 const RIVER_PATHS_OF = { both: null, act: [[], [0]], face: [[1], [2], [0, 1], [0, 2]] };
-const SOLVED = k => k === 'river' || k === 'pre';   // その場で解く種類
+const SOLVED = k => k === 'river' || k === 'pre' || k === 'turn';
+const TURN_PATHS_OF = { both: null, act: ['first', 'check'], face: ['bet'] };   // その場で解く種類
 function requestRiver() {
   const kind = opts.kind, id = ++rvId;
   const o = kind === 'pre'
     ? { stacks: opts.ps === 'all' ? PRE_STACKS : [Number(opts.ps)], paths: PRE_GROUPS[opts.pp] || undefined, edge: opts.edge ? 0.6 : 0 }
-    : { stacks: opts.rs === 'all' ? RIVER_STACKS : [Number(opts.rs)], paths: RIVER_PATHS_OF[opts.rp] || undefined, edge: opts.edge ? 0.6 : 0 };
+    : { stacks: opts.rs === 'all' ? RIVER_STACKS : [Number(opts.rs)], paths: (kind === 'turn' ? TURN_PATHS_OF : RIVER_PATHS_OF)[opts.rp] || undefined, edge: opts.edge ? 0.6 : 0 };
   const done = d => {
     if (id !== rvId) return;   // 設定を変えた後に届いた古い問題は捨てる
     rvWait = false;
@@ -41,6 +43,7 @@ function requestRiver() {
   setTimeout(async () => {
     try {
       if (kind === 'pre') { const { makePreSpot } = await import('../src/ai/drill-pre.js'); done({ spot: makePreSpot(Math.random, o) }); }
+      else if (kind === 'turn') { const { makeTurnSpot } = await import('../src/ai/drill-turn.js'); done({ spot: makeTurnSpot(Math.random, o) }); }
       else { const { makeRiverSpot } = await import('../src/ai/drill-river.js'); done({ spot: makeRiverSpot(Math.random, o) }); }
     }
     catch (err) { done({ error: String(err && err.message || err) }); }
@@ -79,9 +82,9 @@ function next() {
 
 function answer(act) {
   if (rv && !result) {
-    result = rv.kind === 'pre' ? gradePre(rv, Number(act)) : gradeRiver(rv, Number(act));
+    result = rv.kind === 'pre' ? gradePre(rv, Number(act)) : rv.kind === 'turn' ? gradeTurn(rv, Number(act)) : gradeRiver(rv, Number(act));
     streak = result.correct ? streak + 1 : 0;
-    rec = rv.kind === 'pre' ? addPre(rec, result) : addRiver(rec, result);
+    rec = rv.kind === 'pre' ? addPre(rec, result) : rv.kind === 'turn' ? addTurn(rec, result) : addRiver(rec, result);
     saveDrill(STORE, rec);
     render();
     return;
@@ -152,20 +155,26 @@ const avg = f => { let a = 0, w = 0; for (let c = 0; c < 169; c++) { const n = C
 
 // リバーの問題（その場で解いたリバーの部分ゲームの均衡）
 function questionRiver() {
-  const tag = '<p class="dtag">リバーだけを解いた均衡（前提: プリフロップは 1 対 1 の表の範囲、フロップとターンは両者チェック）</p>';
-  if (rvWait) return `<div class="dq">${tag}<p class="dsitu">リバーを解いています…（数秒かかります）</p></div>`;
+  const T = opts.kind === 'turn';
+  const tag = T ? '<p class="dtag">近似（ターンからリバーの終わりまでを解いた均衡。両者の手を 1 人 120 通りに間引く。前提: プリフロップは 1 対 1 の表の範囲、フロップは両者チェック）</p>'
+    : '<p class="dtag">リバーだけを解いた均衡（前提: プリフロップは 1 対 1 の表の範囲、フロップとターンは両者チェック）</p>';
+  if (rvWait) return `<div class="dq">${tag}<p class="dsitu">${T ? 'ターン' : 'リバー'}を解いています…（${T ? '3〜7 秒' : '数秒'}かかります）</p></div>`;
   if (rvErr || !rv) return `<div class="dq">${tag}<p class="dsitu">問題を作れませんでした（${rvErr || '局面が見つかりません'}）。</p><div class="dacts"><button class="dact next" id="dnext">もう一度<kbd>Enter</kbd></button></div></div>`;
-  const s = rv;
-  const situ = `${s.S}bb の 1 対 1。SB が 2bb にオープンし、BB がコール。フロップとターンは両者チェック。ポット <b>${s.pot}bb</b>、残りは各 ${s.stacks[0]}bb。<br>あなたは <b>${s.actor}</b>${s.actor === 'BB' ? '（先に打つ）' : '（後に打つ）'}。${s.hist.length ? `ここまで: ${histText(s)}。` : 'あなたが先に打つ番です。'}`;
+  const s = rv, hText = T ? turnHistText(s) : histText(s);
+  const situ = `${s.S}bb の 1 対 1。SB が 2bb にオープンし、BB がコール。${T ? 'フロップは両者チェック。ターンで' : 'フロップとターンは両者チェック。'}ポット <b>${s.pot}bb</b>、残りは各 ${s.stacks[0]}bb。<br>あなたは <b>${s.actor}</b>${s.actor === 'BB' ? '（先に打つ）' : '（後に打つ）'}。${s.hist.length ? `ここまで: ${hText}。` : 'あなたが先に打つ番です。'}`;
   let html = `<div class="dq">${tag}<p class="dsitu">${situ}</p><div class="dboard">${s.board.map(cardHtml).join('')}</div><div class="dhand">${s.combo.map(cardHtml).join('')}<span>${className(s.cls)}</span></div>`;
   if (!result) return html + `<div class="dacts">${s.actions.map((a, i) => `<button class="dact" data-a="${i}">${actLabel(a, s.pot)}<kbd>${i + 1}</kbd></button>`).join('')}</div></div>`;
-  const g = result;
+  const g = result, close = T ? 0.1 : CLOSE_RIVER, mix = T ? 0.1 : MIX_RIVER;
   const head = { ok: ['dok', '正解'], mixed: ['dok', '正解（均衡では混ぜる手）'], close: ['dclose', 'ほぼ互角（均衡とは違うが差は小さい）'], miss: ['dmiss', 'ミス'] }[g.verdict];
   const rows = s.actions.map((a, i) => `<tr class="${i === g.act ? 'you' : ''}"><td>${actLabel(a, s.pot)}</td><td>${bb(s.values[i])}</td><td>${pct(s.freq[i])}</td><td>${pct(s.rangeFreq[i])}</td></tr>`).join('');
+  const valNote = T ? '値は、相手がこの均衡どおりに打つとしたときの期待値で、この判断の時点から数えます（降りると ±0、ポットは取ったときに足す）。'
+    : '値は、相手がこのリバーの均衡どおりに打つとしたときの期待値です（降りる・チェックの後に負けるなども含めて、リバーが始まった時点から数える）。';
+  const tree = T ? `ターンの賭けは 1/3 ポットと 3/4 ポット、レイズは 3/4 ポット。リバーの賭けは 2/3 ポット、レイズは 3/4 ポット 1 回の木で、${s.iters} 回解いた均衡からの遠さは ${s.exploitability.toFixed(4)}bb/ハンドです（間引いた手の上での値）。${s.actor === 'SB' ? 'SB の局面は、BB の最初を解いて取った範囲で解き直しています。' : ''}`
+    : `このリバーを ${s.iters} 回解いた均衡からの遠さは ${s.exploitability.toFixed(4)}bb/ハンドです。賭けの額は 1/3 ポットと 3/4 ポット、レイズは 3/4 ポットだけの木で解いています。`;
   html += `<div class="dfb ${head[0]}"><h3>${head[1]}${g.verdict === 'miss' || g.verdict === 'close' ? `<span>損 ${g.loss.toFixed(2)}bb</span>` : ''}</h3>
-    <table class="devs"><tr class="cols"><th></th><th>値（リバーの始めから）</th><th>この手の頻度</th><th>範囲全体</th></tr>${rows}</table>
-    <p class="dimtxt">値は、相手がこのリバーの均衡どおりに打つとしたときの期待値です（降りる・チェックの後に負けるなども含めて、リバーが始まった時点から数える）。「範囲全体」は、この局面に来る手全体でそのアクションを選ぶ割合です。${streak >= 3 ? ` 連続正解 ${streak}。` : ''}</p>
-    <p class="dimtxt">正解の決め方: その手でいちばん多く選ぶアクションが答え。${Math.round(MIX_RIVER * 100)}% 以上選ぶアクションも混ぜる手として正解、損が ${CLOSE_RIVER}bb 未満なら「ほぼ互角」。このリバーを ${s.iters} 回解いた均衡からの遠さは ${s.exploitability.toFixed(4)}bb/ハンドです。賭けの額は 1/3 ポットと 3/4 ポット、レイズは 3/4 ポットだけの木で解いています。</p></div>`;
+    <table class="devs"><tr class="cols"><th></th><th>${T ? '値（この判断から）' : '値（リバーの始めから）'}</th><th>この手の頻度</th><th>範囲全体</th></tr>${rows}</table>
+    <p class="dimtxt">${valNote}「範囲全体」は、この局面に来る手全体でそのアクションを選ぶ割合です。${streak >= 3 ? ` 連続正解 ${streak}。` : ''}</p>
+    <p class="dimtxt">正解の決め方: その手でいちばん多く選ぶアクションが答え。${Math.round(mix * 100)}% 以上選ぶアクションも混ぜる手として正解、損が ${close}bb 未満なら「ほぼ互角」。${tree}</p></div>`;
   return html + `<div class="dacts"><button class="dact next" id="dnext">次の問題<kbd>Enter</kbd></button></div></div>`;
 }
 
@@ -190,7 +199,7 @@ function questionPre() {
 
 function question() {
   if (opts.kind === 'pre') return questionPre();
-  if (opts.kind === 'river') return questionRiver();
+  if (opts.kind === 'river' || opts.kind === 'turn') return questionRiver();
   if (toy) return toyQuestion();
   if (m6) return question6();
   const { role, S } = spot;
@@ -241,11 +250,11 @@ function side() {
   const s = drillSummary(rec);
   const opt = (name, v, label) => `<option value="${v}"${opts[name] === v ? ' selected' : ''}>${label}</option>`;
   let html = `<section><h2>出題の設定</h2>
-    <label class="drow">種類 <select id="o-kind">${opt('kind', 'pf', 'プッシュ/フォールド（1 対 1）')}${opt('kind', 'pf6', 'プッシュ/フォールド（3〜6 人・近似）')}${opt('kind', 'pre', 'プリフロップ 12〜25bb（1 対 1・近似）')}${opt('kind', 'river', 'リバー（その場で解く・1 対 1）')}${opt('kind', 'toy', 'リバーの釣り合い（おもちゃのゲーム）')}</select></label>
+    <label class="drow">種類 <select id="o-kind">${opt('kind', 'pf', 'プッシュ/フォールド（1 対 1）')}${opt('kind', 'pf6', 'プッシュ/フォールド（3〜6 人・近似）')}${opt('kind', 'pre', 'プリフロップ 12〜25bb（1 対 1・近似）')}${opt('kind', 'turn', 'ターン（その場で解く・1 対 1・手を間引く）')}${opt('kind', 'river', 'リバー（その場で解く・1 対 1）')}${opt('kind', 'toy', 'リバーの釣り合い（おもちゃのゲーム）')}</select></label>
     <label class="drow"${opts.kind === 'pre' ? '' : ' hidden'}>深さ <select id="o-ps">${opt('ps', 'all', '12〜25bb')}${PRE_STACKS.map(S => opt('ps', String(S), `${S}bb`)).join('')}</select></label>
     <label class="drow"${opts.kind === 'pre' ? '' : ' hidden'}>場面 <select id="o-pp">${opt('pp', 'all', 'すべて')}${opt('pp', 'first', 'SB の最初')}${opt('pp', 'vsOpen', 'SB の入り方を受ける（BB）')}${opt('pp', 'later', 'その先（レイズ・オールインを受ける）')}</select></label>
-    <label class="drow"${opts.kind === 'river' ? '' : ' hidden'}>深さ <select id="o-rs">${opt('rs', 'all', '25・40・100bb')}${RIVER_STACKS.map(S => opt('rs', String(S), `${S}bb`)).join('')}</select></label>
-    <label class="drow"${opts.kind === 'river' ? '' : ' hidden'}>場面 <select id="o-rp">${opt('rp', 'both', 'すべて')}${opt('rp', 'act', '先に打つ・チェックされた後')}${opt('rp', 'face', 'ベットを受ける')}</select></label>
+    <label class="drow"${opts.kind === 'river' || opts.kind === 'turn' ? '' : ' hidden'}>深さ <select id="o-rs">${opt('rs', 'all', '25・40・100bb')}${RIVER_STACKS.map(S => opt('rs', String(S), `${S}bb`)).join('')}</select></label>
+    <label class="drow"${opts.kind === 'river' || opts.kind === 'turn' ? '' : ' hidden'}>場面 <select id="o-rp">${opt('rp', 'both', 'すべて')}${opt('rp', 'act', '先に打つ・チェックされた後')}${opt('rp', 'face', 'ベットを受ける')}</select></label>
     <label class="drow"${opts.kind === 'pf6' ? '' : ' hidden'}>人数 <select id="o-mn">${opt('mn', 'all', '3〜6 人')}${MULTI_N.map(n => opt('mn', String(n), `${n} 人`)).join('')}</select></label>
     <label class="drow"${opts.kind === 'pf6' ? '' : ' hidden'}>場面 <select id="o-mk">${opt('mk', 'both', '入る・受ける')}${opt('mk', 'open', '最初に入る')}${opt('mk', 'call', 'オールインを受ける')}</select></label>
     <label class="drow">役割 <select id="o-role">${opt('role', 'both', 'SB と BB')}${opt('role', 'sb', 'SB だけ')}${opt('role', 'bb', 'BB だけ')}</select></label>
@@ -253,8 +262,8 @@ function side() {
     <label class="drow"><input type="checkbox" id="o-edge"${opts.edge ? ' checked' : ''}> 迷いやすい手を多めに出す</label>
     <label class="drow"><input type="checkbox" id="o-review"${opts.review ? ' checked' : ''}> 前に外した問題を混ぜる（いま ${missPool(rec).length} 問）</label></section>`;
   html += `<section><h2>成績</h2>`;
-  const mu = rec.multi && rec.multi.n ? rec.multi : null, ru = rec.river && rec.river.n ? rec.river : null, pu = rec.pre && rec.pre.n ? rec.pre : null;
-  if (!s.all.n && !(rec.toy && rec.toy.n) && !mu && !ru && !pu) html += `<p class="dimtxt">まだ答えていません。</p>`;
+  const mu = rec.multi && rec.multi.n ? rec.multi : null, ru = rec.river && rec.river.n ? rec.river : null, pu = rec.pre && rec.pre.n ? rec.pre : null, tu = rec.turn && rec.turn.n ? rec.turn : null;
+  if (!s.all.n && !(rec.toy && rec.toy.n) && !mu && !ru && !pu && !tu) html += `<p class="dimtxt">まだ答えていません。</p>`;
   else if (s.all.n) {
     html += `<p>${s.all.n} 問中 正解 ${s.all.ok}（${pct(s.all.ok / s.all.n)}）、損の合計 ${s.all.loss.toFixed(2)}bb</p>`;
     html += `<p class="dimtxt">直近 ${s.recent.n} 問: 正解 ${pct(s.recent.ok / s.recent.n)}、1 問あたりの損 ${(s.recent.loss / s.recent.n).toFixed(3)}bb</p>`;
@@ -267,13 +276,15 @@ function side() {
   }
   if (rec.toy && rec.toy.n) html += `<p class="dimtxt">リバーの釣り合い: ${rec.toy.n} 問中 正解 ${rec.toy.ok}（${pct(rec.toy.ok / rec.toy.n)}）</p>`;
   if (mu) html += `<p class="dimtxt">3〜6 人（近似）: ${mu.n} 問中 正解 ${mu.ok}（${pct(mu.ok / mu.n)}）、損の合計 ${mu.loss.toFixed(2)}bb</p>`;
+  if (tu) html += `<p class="dimtxt">ターン（その場で解く）: ${tu.n} 問中 正解 ${tu.ok}（${pct(tu.ok / tu.n)}）、損の合計 ${tu.loss.toFixed(2)}bb</p>`;
   if (ru) html += `<p class="dimtxt">リバー（その場で解く）: ${ru.n} 問中 正解 ${ru.ok}（${pct(ru.ok / ru.n)}）、損の合計 ${ru.loss.toFixed(2)}bb</p>`;
   if (pu) html += `<p class="dimtxt">プリフロップ 12〜25bb（近似）: ${pu.n} 問中 正解 ${pu.ok}（${pct(pu.ok / pu.n)}）、損の合計 ${pu.loss.toFixed(2)}bb</p>`;
-  if (s.all.n || (rec.toy && rec.toy.n) || mu || ru || pu) html += `<button class="ghost danger" id="o-clear">成績を消す</button>`;
+  if (s.all.n || (rec.toy && rec.toy.n) || mu || ru || pu || tu) html += `<button class="ghost danger" id="o-clear">成績を消す</button>`;
   html += `</section><section><h2>この練習について</h2><p class="dimtxt">1 対 1 のプッシュ/フォールド（SB 0.5bb・BB 1bb、アンティなし）は、計算で均衡がほぼ厳密に出せる局面です（CFR+、均衡からの遠さ 0.00001bb/ハンド未満）。値は相手が均衡どおりに打つときの期待値で、損はいちばん良い選び方との差です。勝率の表は 1 組 2500 回の試行で作っているので、境目の手は 1% ほどの誤差を含みます。</p>
     <p class="dimtxt">「3〜6 人・近似」は、全員同じスタック（2〜12bb）で、最初に入る人はオールインか降りる、後ろは受けるか降りる、誰かが受けたら残りは降りる、という縮めたゲームを仮想プレイで解いた表で答え合わせします。3 人以上は均衡を厳密には出せないので、答えは近似です。</p>
     <p class="dimtxt">「プリフロップ 12〜25bb（近似）」は、ゲームのヒントと同じ 1 対 1 のプリフロップの縮めたゲーム（賭け額は 1 種類ずつ、フロップ以降は経験則の「取れる割合」）をその場で解き直し、SB の最初・BB の受け方・その先の判断を出します。縮めたゲームの均衡なので「近似」です。</p>
     <p class="dimtxt">「リバー（その場で解く）」は、ボードを配るたびにリバーだけを CFR+ で解き、その均衡で答え合わせします。リバーの中では本物の均衡ですが、そこに来る範囲は「プリフロップは 1 対 1 の表（縮めたゲームの均衡）の範囲、フロップとターンは両者チェック」という仮定から作っています。</p>
+    <p class="dimtxt">「ターン（その場で解く）」は、ボードを 4 枚配るたびにターンからリバーの終わりまでを解き（DCFR）、その均衡で答え合わせします。前提はリバーと同じ範囲で、フロップは両者チェック。速さのため両者の手を 1 人 120 通りに間引き、SB の判断は BB の最初を解いて取ったチェック・ベットの範囲で解き直すので、リバーより近似の度合いが大きくなります。1 問に 3〜7 秒かかります。</p>
     <p class="dimtxt">「リバーの釣り合い」は、賭ける側がナッツかブラフ、受ける側がブラフにだけ勝つ手、という形だけのゲームの厳密な均衡（ブラフの割合とコールの頻度）を問います。</p>
     <p class="dimtxt">キー: A＝オールイン、C＝コール、F＝フォールド、1〜4＝選択肢（リバーはボタンの番号）、Enter＝次の問題</p></section>`;
   return html;
@@ -284,7 +295,7 @@ function render() {
   $('drill-side').innerHTML = side();
   const s = drillSummary(rec);
   const cnt = k => (rec[k] && rec[k].n) || 0, oks = k => (rec[k] && rec[k].ok) || 0;
-  const tn = cnt('toy') + cnt('multi') + cnt('river') + cnt('pre'), tok = oks('toy') + oks('multi') + oks('river') + oks('pre');
+  const tn = cnt('toy') + cnt('multi') + cnt('river') + cnt('pre') + cnt('turn'), tok = oks('toy') + oks('multi') + oks('river') + oks('pre') + oks('turn');
   $('status').innerHTML = s.all.n + tn ? `正解 <b>${s.all.ok + tok}</b> / ${s.all.n + tn}` : '';
   for (const b of document.querySelectorAll('.dact[data-a]')) b.onclick = () => answer(b.dataset.a);
   for (const b of document.querySelectorAll('.dact[data-t]')) b.onclick = () => answerToy(Number(b.dataset.t));
