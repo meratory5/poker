@@ -42,6 +42,21 @@ CPU と 1 卓の短いトーナメントを打つブラウザゲーム。ヒン�
 - 卓の上のアクションの札（チェック・ベットなど）が 2 回出て見えるのは 2026-12-07 に直した（描き直しのたびに飛び出す動きをやり直していた。CPU 戦の画面で確かめた。オンラインとスマホの幅では見ていない。仕様書 3 章「アクションの札が 2 回出て見える」）。
 - オンラインでチップを残して抜けた人が順位表の上に来て賞金つきになる件は 2026-12-07 に直した（残っている席の下・飛んだ人の上に並べる。テストで確かめた。画面では見ていない。仕様書 2 章の順位の行と 3 章の同じ節の 4b）。
 
+
+## GitHub（2026-12-16）
+
+- **非公開のリポジトリ `meratory5/poker`**（https://github.com/meratory5/poker）。ブランチは `main`。最初の取り込みは 84 ファイル。
+- 上げないもの（`.gitignore`）: `node_modules/`、`*.tmp.*`（編集の途中で残った仕様書の一時ファイル）、`*.done`（計測の印）、`out/`、`*.log`。
+- **はまった点: P:（pCloud）は持ち主を記録しないので、git が「dubious ownership」で止まる**。全体の設定に例外を足していないので、毎回 `git -c safe.directory=P:/project/poker <コマンド>` で打つ（全体の設定に足すなら `git config --global --add safe.directory P:/project/poker`）。`gh repo create --source .` も同じ理由で「git リポジトリではない」と失敗したので、`gh repo create meratory5/poker --private` で作ってから `git remote add` した。
+- 改行はこのリポジトリだけ `core.autocrlf false`（全体の設定は true。手元のファイルの改行を書き換えないため）。
+- 次から上げるとき:
+
+```powershell
+git -c safe.directory=P:/project/poker add -A
+git -c safe.directory=P:/project/poker commit -m "変更の説明"
+git -c safe.directory=P:/project/poker push
+```
+
 ## 起動
 
 `ポーカーを開く.bat` をダブルクリック（中身は `node server.js`）。ブラウザで http://localhost:8820 が開く。黒い窓を閉じると終わる。
