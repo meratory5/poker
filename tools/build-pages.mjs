@@ -3,11 +3,11 @@
 // テスト・道具・説明の md は入れない。パスは全部相対なので、https://<名前>.github.io/poker/ のような下の階層でも動く。
 // オンライン対戦はサーバーが要るので、静的なページでは入口が隠れる（web/app.js の refreshTables）。
 import { cpSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = process.argv[2] ? join(process.cwd(), process.argv[2]) : join(root, 'out', 'pages');
+const out = process.argv[2] ? resolve(process.argv[2]) : join(root, 'out', 'pages');
 export const PAGE_FILES = ['index.html', 'web', 'src/ai', 'src/core', 'src/data', 'src/solver'];
 
 if (existsSync(out)) rmSync(out, { recursive: true });
