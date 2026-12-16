@@ -18,6 +18,7 @@ import { solveRiver } from '../solver/river.js';
 import { solveTurn } from '../solver/turn.js';
 import { solveFlop } from '../solver/flop.js';
 import { comboIndex } from '../core/handclass.js';
+import { explain as pfExplain } from './drill.js';
 
 const sig = x => 1 / (1 + Math.exp(-x));
 const round10 = x => Math.max(10, Math.round(x / 10) * 10);
@@ -333,6 +334,9 @@ function preflop(c) {
     const p = nashPush(effBB)[cls];
     c.info.source = 'nash';
     c.notes.push(`有効スタック ${effBB.toFixed(1)}bb の 1 対 1。プッシュかフォールドだけに絞ったゲームの均衡では、このハンドは ${pc(p)} でオールイン`);
+    // なぜその答えか（スポット練習と同じ数。表の深さに丸めた値。2026-12-16）
+    { const S = Math.min(20, Math.max(1, Math.round(effBB))), x = pfExplain('sb', S, cls);
+      c.notes.push(`相手が均衡どおりなら、この手でオールインすると相手が降りるのは ${pc(x.fold)}、受けられたときの勝率は ${pc(x.eq)}。オールインが得になる境目の勝率は ${pc(x.need)}（${S}bb の表）`); }
     c.add('raise', p, la.maxTo); c.add('fold', 1 - p);
     return;
   }
@@ -349,6 +353,8 @@ function preflop(c) {
     const p = nashCall(effBB)[cls];
     c.info.source = 'nash';
     c.notes.push(`有効スタック ${effBB.toFixed(1)}bb の 1 対 1 でオールインを受けた。均衡では、このハンドは ${pc(p)} でコール`);
+    { const S = Math.min(20, Math.max(1, Math.round(effBB))), x = pfExplain('bb', S, cls);
+      c.notes.push(`相手の均衡のオールインの範囲に対して、この手の勝率は ${pc(x.eq)}。コールが得になる境目の勝率は ${pc(x.need)}（${S}bb の表）`); }
     c.add('call', p); c.add('fold', 1 - p);
     return;
   }

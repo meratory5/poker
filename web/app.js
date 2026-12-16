@@ -9,6 +9,7 @@ import { Bot, STYLES } from '../src/ai/bot.js';
 import { OpponentModel } from '../src/ai/exploit.js';
 import { PAYOUTS } from '../src/ai/icm.js';
 import { selfHandRecord, selfTiltReport } from '../src/ai/tilt.js';
+import { loadDrill, drillSummary } from '../src/ai/drill.js';
 import { loadProgress, saveProgress, clearProgress, upsertGame, modelSnapshot, restoreModel, summary, trendPoints, sparkSvg } from './progress.js';
 
 const $ = id => document.getElementById(id);
@@ -628,7 +629,7 @@ const closeOverlay = () => { $('overlay').className = ''; };
 // ---------- これまでの記録（web/progress.js の中身を見せる）2026-12-16 ----------
 function progressHtml() {
   const s = summary(progress), pts = trendPoints(progress), m = lifeModel;
-  if (!s.games) return '<p class="empty">まだ記録がありません。CPU 戦を打つと、ゲームごとの順位とヒントとの一致がここに残ります。</p>';
+  if (!s.games) return '<p class="empty">まだ記録がありません。CPU 戦を打つと、ゲームごとの順位とヒントとの一致がここに残ります。</p>' + drillLine();
   const head = `<p>CPU 戦 ${s.games} ゲーム・${fmt(s.hands)} ハンド（最後まで打ったのは ${s.finished} ゲーム、うち優勝 ${s.wins} 回）。${s.match ? `ヒントとの一致は通算 <b>${pc(s.match.rate)}</b>（${fmt(s.match.n)} 手）。` : ''}</p>`;
   const cmp = s.recent && s.before ? `直近 10 ゲームは ${pc(s.recent.rate)}（${fmt(s.recent.n)} 手）、その前の 10 ゲームは ${pc(s.before.rate)}（${fmt(s.before.n)} 手）。` : '';
   const trend = pts.length >= 2
@@ -640,7 +641,16 @@ function progressHtml() {
   const when = at => new Date(at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const games = progress.games.filter(g => g.hands > 0).slice(-10).reverse();
   const list = `<h4>最近のゲーム</h4><table class="ptab games"><tr class="cols"><td>日時</td><td>卓</td><td>結果</td><td>ハンド</td><td>一致</td></tr>${games.map(g => `<tr><td>${when(g.at)}</td><td>${g.n === 2 ? '1 対 1' : `${g.n} 人卓`}</td><td>${g.done && g.place ? `${g.place} 位` : '途中まで'}</td><td>${g.hands}</td><td>${g.matchN ? `${pc(g.matchSum / g.matchN)}<small>（${g.matchN}）</small>` : '—'}</td></tr>`).join('')}</table>`;
-  return head + trend + tend + list;
+  return head + trend + tend + list + drillLine();
+}
+// スポット練習（web/drill.html）の成績の 1 行。答えていなければ出さない
+function drillLine() {
+  const d = loadDrill(STORE), s = drillSummary(d), tn = d.toy.n;
+  if (!s.all.n && !tn) return '';
+  const parts = [];
+  if (s.all.n) parts.push(`プッシュ/フォールド ${s.all.n} 問・正解 ${pc(s.all.ok / s.all.n)}・1 問あたりの損 ${(s.all.loss / s.all.n).toFixed(2)}bb`);
+  if (tn) parts.push(`リバーの釣り合い ${tn} 問・正解 ${pc(d.toy.ok / tn)}`);
+  return `<h4>スポット練習</h4><p>${parts.join('、')}。<a href="drill.html">練習を開く</a></p>`;
 }
 function showProgress(back) {
   const draw = () => {
