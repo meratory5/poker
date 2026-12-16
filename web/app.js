@@ -8,6 +8,8 @@ import { primeIcmPf, hasIcmPf } from '../src/ai/icmpf.js';
 import { Bot, STYLES } from '../src/ai/bot.js';
 import { OpponentModel } from '../src/ai/exploit.js';
 import { PAYOUTS } from '../src/ai/icm.js';
+import { selfHandRecord, selfTiltReport } from '../src/ai/tilt.js';
+import { loadProgress, saveProgress, clearProgress, upsertGame, modelSnapshot, restoreModel, summary, trendPoints, sparkSvg } from './progress.js';
 
 const $ = id => document.getElementById(id);
 let HUMAN = 0;      // 自分の席（オンラインではサーバーが決める）
@@ -59,6 +61,14 @@ const SPEEDS = { slow: [800, 1300], normal: [500, 900], fast: [220, 320] };
 const pace = () => { const t = SPEEDS[$('speed').value] || SPEEDS.normal, k = H && (H.players[HUMAN].folded || H.players[HUMAN].out) ? 0.6 : 1; return [t[0] * k, t[1] * k]; };
 let misses = [];                 // このゲームで、ヒントではほぼ選ばない手（10% 未満）を打った局面
 let records = [], snap = null;   // このハンドで自分が判断した局面の記録（振り返り用）
+
+// ゲームをまたいで残す記録（web/progress.js。2026-12-16）。CPU 戦だけ数える（オンラインはヒントが無く、一致を数えないため）。
+// localStorage が使えない窓（プライベートブラウズの一部など）でも遊べるよう、読み書きの失敗は progress.js の側で飲み込む
+const STORE = { getItem: k => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v), removeItem: k => localStorage.removeItem(k) };
+let progress = loadProgress(STORE);
+let lifeModel = restoreModel(new OpponentModel(), progress.model);   // 通算の「あなたの傾向」
+let gameRec = null;              // このゲームの記録（毎ハンドの終わりと終了画面で書く。途中でやめたゲームも残る）
+let tiltLog = [];                // このゲームの人のハンドの記録（終了画面の「負けた後の打ち方」。src/ai/tilt.js の selfTiltReport に渡す）
 
 // ソルバー（1 対 1 のフロップ・ターン・リバー）は本体ではなく Worker で走らせる。本体で解くと、その間（リバーで最大 1.1 秒）画面が固まった。
 // Worker は 2 本: CPU の手（cpuSolver。1 手ずつ順に来る）と、人のヒント（hintSolver。自分の番・付け直し・振り返り）。
@@ -298,11 +308,14 @@ function renderHint() {
     if (swapped) t.seen = true;   // 替わった瞬間だけ光らせる（描き直しのたびには光らせない）
   }
   const r = n => myModel.rate(n), ad = bots.find(b => b && b.ex && T.stacks[b.seat] > 0);
-  const row = (name, v, ref) => `<tr><td>${name}</td><td>${pc(v)}</td><td>基準 ${pc(ref)}</td></tr>`;
+  // 通算の列は、前のゲームの記録があるとき（CPU 戦だけ）。通算は web/progress.js に残した数え。基準の列はこのゲームの人数の基準
+  const life = !online && lifeModel.n > myModel.n, sum = summary(progress);
+  const row = (name, k) => `<tr><td>${name}</td><td>${pc(r(k))}</td>${life ? `<td>${pc(lifeModel.rate(k))}</td>` : ''}<td>基準 ${pc(myModel.ref(k))}</td></tr>`;
   $('reads').innerHTML = `<h2>あなたの傾向（${myModel.n} ハンド）</h2><table>
-    ${row('参加率 (VPIP)', r('vpip'), myModel.ref('vpip'))}${row('プリフロップのレイズ率', r('pfr'), myModel.ref('pfr'))}
-    ${row('ベットに降りる率', r('foldBet'), myModel.ref('foldBet'))}${row('ベットする率', r('bet'), myModel.ref('bet'))}</table>
-    <p>${score.n ? `ヒントとの一致 ${pc(score.sum / score.n)}（${score.n} 手）` : online ? 'オンライン対戦ではヒントとの一致は数えません（ヒントが出ないため）' : 'ヒントをオンにして打つと、一致の度合いを数えます'}${ad ? `<br>${names[ad.seat]}（適応型）があなたに合わせて打ち方をずらしている度合い ${pc(ad.ex.entry(HUMAN).lambda / ad.ex.lambdaMax)}` : ''}</p>`;
+    ${life ? `<tr class="cols"><td></td><td>今回</td><td>通算</td><td></td></tr>` : ''}
+    ${row('参加率 (VPIP)', 'vpip')}${row('プリフロップのレイズ率', 'pfr')}
+    ${row('ベットに降りる率', 'foldBet')}${row('ベットする率', 'bet')}</table>
+    <p>${score.n ? `ヒントとの一致 ${pc(score.sum / score.n)}（${score.n} 手）` : online ? 'オンライン対戦ではヒントとの一致は数えません（ヒントが出ないため）' : 'ヒントをオンにして打つと、一致の度合いを数えます'}${!online && sum.match && sum.games > 1 ? `<br>通算の一致 ${pc(sum.match.rate)}（${sum.games} ゲーム・${sum.match.n} 手）` : ''}${ad ? `<br>${names[ad.seat]}（適応型）があなたに合わせて打ち方をずらしている度合い ${pc(ad.ex.entry(HUMAN).lambda / ad.ex.lambdaMax)}` : ''}</p>`;
 }
 
 function humanTurn() {
@@ -342,8 +355,9 @@ function settleHint(t, res) {
   if (res && t.prov) t.changed = changeText(t.prov, res);
   if (t === turnHint) { hint = t.final; renderHint(); }
   if (t.rec) { t.rec.hint = t.final; t.rec.waiting = false; t.rec.failed = t.failed; if (reviewRedraw) reviewRedraw(); }
-  if (t.entry) verdict(t.entry, t.final, t.failed ? 'stale' : 'refix');
+  if (t.entry) { verdict(t.entry, t.final, t.failed ? 'stale' : 'refix'); saveGame(); }   // 付け直した一致の度合いを記録にも書く
   if (!unsettled.size && $('endmiss')) $('endmiss').innerHTML = endMisses();   // 終了画面が出ていれば、復習の一覧を付け直す
+  if (!unsettled.size && $('endtilt')) $('endtilt').innerHTML = endTilt();
 }
 
 const ACT_WORD = (a, st) => ({ fold: 'フォールド', check: 'チェック', call: 'コール', raise: st.currentBet === 0 ? 'ベット' : 'レイズ' }[a.type]);
@@ -431,7 +445,14 @@ async function playHand(id) {
   const text = resultText();
   $('result').textContent = text; log(text, 'win');
   for (const b of bots) if (b && H.startStacks[b.seat] > 0) b.endHand(H);
-  if (H.startStacks[HUMAN] > 0) myModel.observe(H, HUMAN);
+  if (H.startStacks[HUMAN] > 0) {
+    myModel.observe(H, HUMAN); lifeModel.observe(H, HUMAN); if (gameRec) gameRec.hands++;
+    // 負けた後の打ち方（終了画面）用に、このハンドの判断と基準戦略の答えを残す。ヒントをオフで打った手（とリバーの解いている途中の手）は、
+    // ここで速い答え（その場の計算・ソルバーなし。1 手 数ミリ秒）を出しておく。ヒントの答えが後から付いた手（解き終わった・振り返りで埋めた）はそちらを使う
+    tiltLog.push({ hand: T.handNo + 1, fin: { startStacks: H.startStacks.slice(), result: { net: H.result.net.slice() }, bb: H.bb },
+      decs: records.map(r => ({ rec: r, fast: r.hint ? null : decide(r.st, HUMAN, { iters: 600 }) })) });
+    saveGame();
+  }
   for (const s of endHand(T, H)) log(`${names[s]} が脱落`);
   await new Promise(res => { nextResolve = () => { nextResolve = null; res(); }; render(); });
   $('result').textContent = '';
@@ -446,12 +467,47 @@ async function run() {
   bots = [null, ...styles.map((s, i) => new Bot(i + 1, s, Math.random, { solve: true }))];
   names = ['あなた', ...NAMES.slice(0, nPlayers - 1)];
   score = { n: 0, sum: 0 }; misses = []; myModel = new OpponentModel(); pending = null; nextResolve = null; leftTable = false;
+  gameRec = { id: String(Date.now()), at: Date.now(), n: nPlayers, hands: 0, matchN: 0, matchSum: 0, misses: 0, place: null, done: false }; tiltLog = [];
   stopSolving();   // 前のゲームで解いている途中のヒントが、新しいゲームの欄に出ないように・前のゲームの計算が残らないように
   $('log').innerHTML = ''; $('result').textContent = '';
   // 自分が飛んでも卓は続く（観戦）。「退席する」を押すか、卓が終わると順位の画面
   while (!isOver(T) && !leftTable) { await playHand(id); if (id !== gameId) return; }
-  const res = placeList(placings(T), T.n, s => (s === HUMAN ? '' : STYLES[bots[s].style].label));
-  dialog(`<h3>${res.head}</h3><p>${T.handNo} ハンド。<span id="endscore">${endScore()}</span></p>${res.list}<div id="endmiss">${endMisses()}</div>`);
+  const places = placings(T), res = placeList(places, T.n, s => (s === HUMAN ? '' : STYLES[bots[s].style].label));
+  const me = places.find(x => x.seat === HUMAN);
+  if (gameRec) { Object.assign(gameRec, { place: me ? me.place : null, done: true }); saveGame(); }
+  // 終了画面は関数で渡す（「遊び方」「これまでの記録」から戻ったとき、その時点の一覧で描き直すため）
+  const hands = T.handNo;
+  dialog(() => `<h3>${res.head}</h3><p>${hands} ハンド。<span id="endscore">${endScore()}</span></p>${res.list}<div id="endmiss">${endMisses()}</div><div id="endtilt">${endTilt()}</div>`);
+}
+
+// このゲームの記録を書く（CPU 戦だけ。自分が 1 ハンドも打っていないゲームは残さない）
+function saveGame() {
+  if (!gameRec || !gameRec.hands) return;
+  Object.assign(gameRec, { matchN: score.n, matchSum: score.sum, misses: misses.length });
+  upsertGame(progress, gameRec);
+  progress.model = modelSnapshot(lifeModel);
+  saveProgress(STORE, progress);
+}
+
+// 終了画面の「負けた後の打ち方」（自分のチルト）。大きく負けた・続けて負けたハンドの後の窓（最大 15 ハンド）で、参加・降りる回数を
+// 基準戦略の期待と比べる（src/ai/tilt.js の selfTiltReport）。差が運の揺れの 2 倍に届かなければ「変わらなかった」と書く。きっかけが無ければ出さない
+function endTilt() {
+  if (online || !tiltLog.length) return '';
+  let fast = false;
+  const hands = tiltLog.map(t => selfHandRecord(t.fin, HUMAN, t.decs.map(d => { const base = d.rec.hint || d.fast; if (!d.rec.hint && d.fast) fast = true; return { st: d.rec.st, a: d.rec.a, base }; })));
+  const r = selfTiltReport(hands);
+  if (!r) return '';
+  const trig = tiltLog[r.start - 1], what = r.kind === 'loss' ? `ハンド ${trig.hand} で大きく負けた（${Math.round(-r.trigNetBB)}bb）後` : `ハンド ${trig.hand} まで続けて負けた後`;
+  const all = hands.reduce((a, h) => ({ m: a.m + h.match, d: a.d + h.decisions }), { m: 0, d: 0 });
+  const items = [`参加 ${r.vpip} 回（基準戦略ならおよそ ${r.vpipBase.toFixed(1)} 回）`];
+  if (r.faced) items.push(`賭けを受けた ${r.faced} 回のうち降りた ${r.folds} 回（基準戦略ならおよそ ${r.foldsBase.toFixed(1)} 回）`);
+  if (r.match != null && all.d) items.push(`基準戦略との一致の度合い ${pc(r.match)}（このゲーム全体は ${pc(all.m / all.d)}）`);
+  // ずれが見えたとき（運の揺れの 2 倍を超えた）は selfTiltReport の文（数字入り）を出し、同じ数字の行は重ねない。見えなければ数字の行と「変わらない」
+  const body = r.lines.length
+    ? `${r.lines.map(s => `<p class="tiltsay">${esc(s)}。</p>`).join('')}${r.match != null && all.d ? `<ul class="tiltl"><li>${items[items.length - 1]}</li></ul>` : ''}`
+    : `<ul class="tiltl">${items.map(s => `<li>${s}</li>`).join('')}</ul><p class="dimtxt">参加・降りる回数の差は運の揺れの範囲（揺れの 2 倍に届かない）で、ふだんと変わらない打ち方でした。</p>`;
+  return `<h4>負けた後の打ち方</h4><p class="dimtxt">${what}の ${r.hands} ハンドを、基準戦略と比べました。</p>${body}
+    ${fast ? '<p class="dimtxt">ヒントをオフで打った手は、速い答え（相手が 1 人のフロップ以降はソルバーを使わない経験則）と比べています。</p>' : ''}`;
 }
 
 // 解いている途中の計算を全部やめる（新しいゲーム・オンラインへ移る・「新しいゲーム」を押した）。Worker ごと捨てるので、前のゲームの計算は積み上がらない
@@ -518,9 +574,12 @@ function freqHtml(h) {
     <ul class="notes">${h.info.notes.map(n => `<li>${n}</li>`).join('')}</ul>`;   // 理由は全部出す（2026-12-06 までは先頭 3 行だけで、順位の重みの行がある局面では棒の頻度を説明する最後の行（「表では…動かした後の実際の頻度は…」）が切れていた）
 }
 
+// body は文字列か、文字列を返す関数（終了画面。「遊び方」「これまでの記録」から戻ったとき、その時点の中身で描き直す）
+let dialogBody = null;
 function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを CPU と打ちます。ヒントをオンにすると、自分の番に基準戦略（GTO の近似）の頻度と理由が右に出ます。</p>') {
+  dialogBody = body;
   $('overlay').className = 'on';
-  $('overlay').innerHTML = `<div class="dialog">${body}<div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
+  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
     <div class="or">オンライン対戦（ヒントなし。人が足りない席には CPU が入ります）</div>
     <div class="row"><input id="nick" maxlength="12" placeholder="名前" value="${esc(localStorage.getItem('nick') || '')}"><button class="act" id="go-online">おまかせで入る</button></div>
     <p class="empty" id="online-msg"></p><div class="tables" id="tables"><p class="empty">待っている卓を読み込んでいます…</p></div>
@@ -538,7 +597,66 @@ function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを
   $('go-pass').onclick = () => { const p = $('pass').value.trim(); if (p) goOnline({ pass: p }); else $('online-msg').textContent = '合言葉を入れてください。'; };
   $('pass').onkeydown = e => { if (e.key === 'Enter') $('go-pass').onclick(); };
   $('tables').onclick = e => { const b = e.target.closest('button[data-room]'); if (b) goOnline({ room: Number(b.dataset.room) }); };
+  const back = () => dialog(dialogBody);
+  $('open-guide').onclick = () => guide(back);
+  $('open-progress').onclick = () => showProgress(back);
   refreshTables();
+}
+
+// ---------- 遊び方（初めて開いたときに 1 回、あとは入口・終了画面・ヘッダーの「遊び方」から）2026-12-16 ----------
+// back = 閉じたときに戻る先（入口・終了画面なら描き直す、ゲーム中なら上に重ねた画面を閉じるだけ）
+const GUIDE_SEEN = 'guideSeen';
+function guide(back) {
+  $('overlay').className = 'on';
+  $('overlay').innerHTML = `<div class="dialog wide guide"><h3>遊び方</h3>
+    <ol class="steps">
+      <li><b>卓を選んで「CPU と打つ」</b>：6 人卓・4 人卓・1 対 1 から選びます。ブラインドが上がっていく短いトーナメントで、1 人が全部のチップを取ると終わりです。賞金の取り分は画面の上に出ます（6 人卓は 1 位 65% / 2 位 35%）。</li>
+      <li><b>自分の番に、右の「ヒント」を見る</b>：基準戦略（GTO の近似）が、それぞれの手を選ぶ頻度の棒と理由が出ます。見出しの札で「均衡（計算した答え）」か「近似（経験則）」かが分かります。プリフロップでは 13×13 のレンジ表も出ます。</li>
+      <li><b>打つ</b>：フォールド（F）・チェック／コール（C）・ベット／レイズ（R）。額は割合のボタン（数字キー 1〜6）、−／＋（← →）、欄への直接入力で決めます。</li>
+      <li><b>判定を見る</b>：打った手がヒントで何 % の手だったかが「進行」の欄に出ます。ハンドの後は「このハンドを振り返る」（V）で 1 手ずつ見直せます。</li>
+      <li><b>終わったら</b>：見直すとよい局面の一覧と、大きく負けた後に打ち方が変わっていなかったか（自分のチルト）が出ます。「これまでの記録」で、ゲームごとのヒントとの一致の推移と通算の傾向を見られます（記録はこのブラウザの中だけに残ります）。</li>
+    </ol>
+    <p class="dimtxt">ヒントは基準の 1 つです。基準戦略は同じ局面でも手を頻度どおりに混ぜるので、毎回第一候補を選ぶ必要はありません。オンライン対戦ではヒントは出ません。</p>
+    <p class="dimtxt">キー：F / C / R、H ヒントの切り替え、V 振り返り、Space 次のハンド、Esc この画面を閉じる。</p>
+    <button class="act next" id="guide-close">わかった</button></div>`;
+  $('guide-close').onclick = () => { try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* 残せなくても遊べる */ } back(); };
+  $('guide-close').focus();
+}
+const closeOverlay = () => { $('overlay').className = ''; };
+
+// ---------- これまでの記録（web/progress.js の中身を見せる）2026-12-16 ----------
+function progressHtml() {
+  const s = summary(progress), pts = trendPoints(progress), m = lifeModel;
+  if (!s.games) return '<p class="empty">まだ記録がありません。CPU 戦を打つと、ゲームごとの順位とヒントとの一致がここに残ります。</p>';
+  const head = `<p>CPU 戦 ${s.games} ゲーム・${fmt(s.hands)} ハンド（最後まで打ったのは ${s.finished} ゲーム、うち優勝 ${s.wins} 回）。${s.match ? `ヒントとの一致は通算 <b>${pc(s.match.rate)}</b>（${fmt(s.match.n)} 手）。` : ''}</p>`;
+  const cmp = s.recent && s.before ? `直近 10 ゲームは ${pc(s.recent.rate)}（${fmt(s.recent.n)} 手）、その前の 10 ゲームは ${pc(s.before.rate)}（${fmt(s.before.n)} 手）。` : '';
+  const trend = pts.length >= 2
+    ? `<h4>ヒントとの一致の推移（ゲームごと、右ほど新しい。最大 20 ゲーム）</h4>${sparkSvg(pts)}<p class="dimtxt">${cmp}1 ゲームの一致は配られた手で揺れるので、数ゲームの並びで見てください。点はヒントをオンで 5 手以上打ったゲームだけです。</p>`
+    : '<p class="dimtxt">ヒントをオンで 5 手以上打ったゲームが 2 つたまると、一致の推移の線が出ます。</p>';
+  const row = (name, k) => `<tr><td>${name}</td><td>${pc(m.rate(k))}</td><td>基準 ${pc(m.ref(k))}</td></tr>`;
+  const tend = m.n ? `<h4>通算の傾向（${fmt(m.n)} ハンド）</h4><table class="ptab">${row('参加率 (VPIP)', 'vpip')}${row('プリフロップのレイズ率', 'pfr')}${row('ベットに降りる率', 'foldBet')}${row('ベットする率', 'bet')}</table>
+    <p class="dimtxt">基準は、見たハンドの人数に合わせた基準戦略どうしの値の平均です。少ないハンドでは基準に寄せて出します（右の「あなたの傾向」と同じ数え方）。</p>` : '';
+  const when = at => new Date(at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const games = progress.games.filter(g => g.hands > 0).slice(-10).reverse();
+  const list = `<h4>最近のゲーム</h4><table class="ptab games"><tr class="cols"><td>日時</td><td>卓</td><td>結果</td><td>ハンド</td><td>一致</td></tr>${games.map(g => `<tr><td>${when(g.at)}</td><td>${g.n === 2 ? '1 対 1' : `${g.n} 人卓`}</td><td>${g.done && g.place ? `${g.place} 位` : '途中まで'}</td><td>${g.hands}</td><td>${g.matchN ? `${pc(g.matchSum / g.matchN)}<small>（${g.matchN}）</small>` : '—'}</td></tr>`).join('')}</table>`;
+  return head + trend + tend + list;
+}
+function showProgress(back) {
+  const draw = () => {
+    $('overlay').className = 'on';
+    $('overlay').innerHTML = `<div class="dialog wide progress"><h3>これまでの記録</h3><div class="plist">${progressHtml()}</div>
+      <div class="row"><button class="act next" id="prog-close">戻る</button>${progress.games.length ? '<button class="ghost danger" id="prog-clear">記録を消す</button>' : ''}</div>
+      <p class="dimtxt">記録はこのブラウザ（localStorage）の中だけにあり、サーバーには送りません。ブラウザのデータを消すと消えます。</p></div>`;
+    $('prog-close').onclick = back;
+    $('prog-close').focus();
+    if ($('prog-clear')) $('prog-clear').onclick = () => {
+      if (!confirm('これまでの記録（ゲームごとの結果と通算の傾向）を消します。元に戻せません。消しますか？')) return;
+      progress = clearProgress(STORE); lifeModel = new OpponentModel();
+      gameRec = null;   // いま打っているゲームは、消した後は記録しない（このゲームの一致の数えは消す前のハンドを含むため）
+      draw();
+    };
+  };
+  draw();
 }
 
 // オンラインの入口の「待っている卓」の一覧。最初の画面（終了画面も同じ作り）が出ている間だけ、数秒ごとに取り直す
@@ -650,7 +768,7 @@ async function goOnline(how) {
 function connectOnline(token, seat, id) {
   online = { token, handId: -1, logged: 0, tags: [], rev: 0, deadline: 0, seen: false, retry: 0 };
   HUMAN = seat; bots = []; names = []; H = null;
-  score = { n: 0, sum: 0 }; myModel = new OpponentModel(); pending = null; nextResolve = null; stopSolving();
+  score = { n: 0, sum: 0 }; myModel = new OpponentModel(); pending = null; nextResolve = null; stopSolving(); gameRec = null; tiltLog = [];   // オンラインは記録しない
   $('log').innerHTML = ''; $('result').textContent = '';
   localStorage.setItem(SAVE, token);
   syncOnlineUi();
@@ -805,6 +923,8 @@ syncInert();
 // ヒントはオンラインでは出さない）。online を入れ替える connectOnline・leaveOnline から呼ぶ。.switch は CSS で display を持つので hidden ではなく style で消す
 function syncOnlineUi() { for (const id of ['speed', 'hint']) $(id).closest('label').style.display = online ? 'none' : ''; syncChatbar(false); clearBubbles(); }
 $('new').onclick = () => { gameId++; stopSolving(); leaveOnline(true); dialog(); };
+// ヘッダーの「遊び方」: ゲーム中に開いたら、閉じると卓に戻る（打っている途中の番はそのまま）
+$('guide').onclick = () => guide(closeOverlay);
 setInterval(() => { const c = $('clock'); if (c && online && online.deadline) c.textContent = `残り ${Math.max(0, Math.ceil((online.deadline - Date.now()) / 1000))} 秒`; }, 250);
 $('speed').value = localStorage.getItem('speed') || 'normal';
 $('speed').onchange = () => { localStorage.setItem('speed', $('speed').value); $('speed').blur(); };
@@ -812,6 +932,9 @@ $('speed').onchange = () => { localStorage.setItem('speed', $('speed').value); $
 $('hint').onchange = () => { if (pending && !online && $('hint').checked && !hint && !(turnHint && turnHint.waiting)) computeHint(); if (H) renderHint(); };
 document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  // 遊び方・これまでの記録が出ている間は、後ろの卓にキーを届けない（ゲーム中に開くと、F・C・R で打ててしまう）。Esc で閉じる
+  const top = $('overlay').className === 'on' && $('overlay').querySelector('.guide, .progress');
+  if (top) { if (k === 'escape') ($('guide-close') || $('prog-close')).click(); return; }
   if (e.target.id === 'amt') {     // 額の入力欄: 数字はそのまま打てる。Enter で実行、Esc で欄を抜ける
     // 空欄（消して打ち直している途中）の Enter では打たない。直す前は、前の額のままレイズしていた
     if (k === 'enter' && pending && la.canRaise) { e.preventDefault(); if (e.target.value.trim() !== '') pending({ type: 'raise', to: raiseTo }); }
@@ -839,4 +962,6 @@ document.addEventListener('keydown', e => {
     else if (k === 'r' && la.canRaise) pending({ type: 'raise', to: raiseTo });
   }
 });
-resumeOnline().then(ok => { if (!ok) dialog(); }, () => dialog());
+// 初めて開いた人には、入口の前に遊び方を 1 回出す（閉じると入口。オンラインの卓に戻るときは出さない）
+const firstDialog = () => { let seen = true; try { seen = !!localStorage.getItem(GUIDE_SEEN); } catch { /* 読めなければ出さない */ } if (seen) dialog(); else guide(() => dialog()); };
+resumeOnline().then(ok => { if (!ok) firstDialog(); }, firstDialog);

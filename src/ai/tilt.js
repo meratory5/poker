@@ -114,13 +114,17 @@ export class TiltModel {
 // その差が運の揺れ（2 項分布の標準偏差）の何倍か、と画面に出す文の案。きっかけが無ければ null。
 export function selfTiltReport(hands, opts = {}) {
   const o = { ...TILT, ...opts };
+  // きっかけは最後のもの。ただし後ろに 1 ハンドも無いきっかけ（ゲームの最後のハンド。飛んだハンドは必ず大負けになる）は飛ばし、その前のきっかけを見る
+  // （2026-12-16、終了画面につないだときに直した。前は最後のハンドで飛ぶと、その前に大負けがあっても null だった）
   let start = -1, streakN = 0, kind = null, trigNet = 0;
   hands.forEach((h, i) => {
     streakN = h.netBB <= -o.streakBB ? streakN + 1 : h.netBB > 0 ? 0 : streakN;
-    if ((h.lossFrac || 0) >= o.loss) { start = i + 1; kind = 'loss'; trigNet = h.netBB; streakN = 0; }
-    else if (streakN >= o.streak) { start = i + 1; kind = 'streak'; trigNet = h.netBB; streakN = 0; }
+    const k = (h.lossFrac || 0) >= o.loss ? 'loss' : streakN >= o.streak ? 'streak' : null;
+    if (!k) return;
+    streakN = 0;
+    if (i + 1 < hands.length) { start = i + 1; kind = k; trigNet = h.netBB; }
   });
-  if (start < 0 || start >= hands.length) return null;
+  if (start < 0) return null;
   const ws = hands.slice(start, start + o.win);
   const sum = k => ws.reduce((s, h) => s + (h[k] || 0), 0);
   const vpipVar = ws.reduce((s, h) => s + (h.vpipBase || 0) * (1 - (h.vpipBase || 0)), 0);
@@ -129,7 +133,7 @@ export function selfTiltReport(hands, opts = {}) {
   const foldVar = faced ? fdE * Math.max(0, 1 - fdE / faced) : 0;
   const z = (x, e, v) => (v > 0 ? (x - e) / Math.sqrt(v) : 0);
   const r = {
-    kind, trigNetBB: trigNet, hands: ws.length,
+    kind, trigNetBB: trigNet, start, hands: ws.length,   // start = 窓の最初のハンドの位置（hands の添字。きっかけのハンドは start − 1）
     vpip: vp, vpipBase: vpE, vpipZ: z(vp, vpE, vpipVar),
     faced, folds: fd, foldsBase: fdE, foldZ: z(fd, fdE, foldVar),
     match: ws.some(h => h.decisions) ? sum('match') / Math.max(1, sum('decisions')) : null,
@@ -141,5 +145,31 @@ export function selfTiltReport(hands, opts = {}) {
   if (r.foldZ <= -2) lines.push(`${what}、賭けを受けた ${faced} 回のうち降りたのは ${fd} 回です（基準戦略ならおよそ ${fdE.toFixed(1)} 回）。降りなくなっている見込みがあります`);
   if (r.vpipZ <= -2) lines.push(`${what}の ${r.hands} ハンドで参加は ${vp} 回です（基準戦略ならおよそ ${vpE.toFixed(1)} 回）。縮こまっている見込みがあります`);
   r.lines = lines;
+  return r;
+}
+
+// selfTiltReport に渡す 1 ハンドぶんの記録を、画面の判断の記録から作る（2026-12-16。画面 web/app.js の終了画面から呼ぶ）。
+// fin = ハンドの終わりの局面（startStacks・result.net・bb があればよい）、decs = 人の判断を古い順に [{ st 判断の直前の局面, a 選んだ手, base 基準戦略の答え（decide の戻り値）}]。
+// base が無い判断（計算できなかった）は数えない（片方だけ数えると、実際と基準の比べがずれるため）。
+// - vpip / vpipBase: そのハンドのプリフロップの最初の判断で、コールかレイズを選んだか / 基準戦略がコールかレイズを選ぶ確率
+// - faced / folds / foldsBase: レイズ・ベットを受けた判断（プリフロップはブラインドより上がっているとき、フロップ以降は払う額があるとき）の数 / 降りた数 / 基準戦略が降りる確率の合計
+// - match / decisions: ヒントとの一致の度合い（選んだ手の頻度 ÷ 第一候補の頻度。画面の「ヒントとの一致」と同じ）の合計 / 判断の数
+export function selfHandRecord(fin, seat, decs) {
+  const ss = fin.startStacks[seat], net = fin.result.net[seat];
+  const r = { netBB: net / fin.bb, lossFrac: ss > 0 ? Math.max(0, -net / ss) : 0, vpip: 0, vpipBase: 0, folds: 0, foldsBase: 0, faced: 0, match: 0, decisions: 0 };
+  let firstPre = true;
+  for (const d of decs) {
+    const st = d.st, isFirstPre = st.street === 0 && firstPre;
+    if (st.street === 0) firstPre = false;
+    if (!d.base || !d.base.actions || !d.base.actions.length) continue;
+    const by = {};
+    for (const x of d.base.actions) by[x.type] = (by[x.type] || 0) + x.prob;
+    const type = d.a.type;
+    if (isFirstPre) { r.vpip = type === 'call' || type === 'raise' ? 1 : 0; r.vpipBase = (by.call || 0) + (by.raise || 0); }
+    const me = st.players[seat], toCall = Math.max(0, st.currentBet - me.bet);
+    if (toCall > 0 && (st.street > 0 || st.currentBet > st.bb)) { r.faced++; if (type === 'fold') r.folds++; r.foldsBase += by.fold || 0; }
+    const best = Math.max(...Object.values(by));
+    r.match += best > 0 ? (by[type] || 0) / best : 0; r.decisions++;
+  }
   return r;
 }

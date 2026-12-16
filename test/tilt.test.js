@@ -82,3 +82,34 @@ test('自分のチルトの振り返り: 大負けの後に基準戦略より大
   assert.equal(mild.lines.length, 0, JSON.stringify(mild));
   assert.equal(selfTiltReport(Array(10).fill(calm)), null);
 });
+
+test('自分のチルトの振り返り: 画面の判断の記録から 1 ハンドの記録を作る（selfHandRecord）', async () => {
+  const { selfHandRecord } = await import('../src/ai/tilt.js');
+  const rng = makeRng(11);
+  // 席 1（SB）が最初の判断でコール、席 0（BB）がレイズ、席 1 が降りる
+  const h = createHand({ stacks: [2000, 2000], button: 1, sb: 10, bb: 20, rng });
+  const decs = [];
+  const base = acts => ({ actions: acts.map(([type, prob]) => ({ type, prob })) });
+  decs.push({ st: structuredClone(h), a: { type: 'call' }, base: base([['raise', 0.6], ['call', 0.1], ['fold', 0.3]]) });
+  applyAction(h, { type: 'call' });
+  applyAction(h, { type: 'raise', to: 80 });
+  decs.push({ st: structuredClone(h), a: { type: 'fold' }, base: base([['call', 0.5], ['fold', 0.4], ['raise', 0.1]]) });
+  applyAction(h, { type: 'fold' });
+  const r = selfHandRecord(h, 1, decs);
+  assert.equal(r.vpip, 1); assert.ok(Math.abs(r.vpipBase - 0.7) < 1e-9);     // 最初の判断: コールを選び、基準はコール + レイズ = 70%
+  assert.equal(r.faced, 1); assert.equal(r.folds, 1); assert.ok(Math.abs(r.foldsBase - 0.4) < 1e-9);   // ブラインドより上がった後だけ「受けた」に数える
+  assert.equal(r.decisions, 2); assert.ok(Math.abs(r.match - (0.1 / 0.6 + 0.4 / 0.5)) < 1e-9);
+  assert.ok(Math.abs(r.netBB - -1) < 1e-9 && Math.abs(r.lossFrac - 20 / 2000) < 1e-9, JSON.stringify(r));
+  // 基準の答えが無い判断は数えない（最初の判断が無ければ参加も数えない）
+  const r2 = selfHandRecord(h, 1, [{ ...decs[0], base: null }, decs[1]]);
+  assert.equal(r2.vpip, 0); assert.equal(r2.vpipBase, 0); assert.equal(r2.decisions, 1);
+  // selfTiltReport はきっかけのハンドの位置（start − 1）を返す
+  const calm = { netBB: 0.5, lossFrac: 0, vpip: 0, vpipBase: 0.25, folds: 0, foldsBase: 0, faced: 0 };
+  const big = { netBB: -45, lossFrac: 0.45, vpip: 1, vpipBase: 0.3, folds: 0, foldsBase: 0.5, faced: 1 };
+  assert.equal(selfTiltReport([calm, calm, big, calm]).start, 3);
+  // 最後のハンドのきっかけ（飛んだハンド）は飛ばし、その前のきっかけで窓を作る
+  const bust = { netBB: -20, lossFrac: 1, vpip: 1, vpipBase: 0.3, folds: 0, foldsBase: 0, faced: 0 };
+  const rb = selfTiltReport([calm, big, calm, calm, bust]);
+  assert.equal(rb.start, 2); assert.equal(rb.hands, 3); assert.equal(rb.kind, 'loss');
+  assert.equal(selfTiltReport([calm, calm, bust]), null);
+});
