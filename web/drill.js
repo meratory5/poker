@@ -1,8 +1,11 @@
 // スポット練習の画面（2026-12-16）。中身の計算は src/ai/drill.js、ここは出題・採点の表示・成績だけ。
-// 出すのは 1 対 1 のプッシュ/フォールド（本物の均衡が分かっている局面）だけ。近似の局面は出さない。
+// 1 対 1 のプッシュ/フォールド（本物の均衡が分かっている局面）が主。3〜6 人のプッシュ/フォールド（src/ai/drill6.js、縮めたゲームの近似）は
+// 種類を選んだときだけ出し、画面に「近似」と出す（2026-12-16）。
 import { RANKS } from '../src/core/cards.js';
 import { CLASS_COMBOS, COMBOS, className } from '../src/core/handclass.js';
 import { DRILL_STACKS, BANDS, makeSpot, grade, roleFreq, roleRange, explain, loadDrill, saveDrill, addResult, drillSummary, emptyDrill, missPool, makeToy, gradeToy, addToy, toyBluff, toyCall, sizeLabel } from '../src/ai/drill.js';
+import { MULTI_N, makeSpot6, grade6, spotText6, posName, tableGain, addMulti } from '../src/ai/drill6.js';
+import { pushFold6 } from '../src/ai/tables.js';
 
 const $ = id => document.getElementById(id);
 const SUIT = ['♣', '♦', '♥', '♠'], SUITCLS = ['c', 'd', 'h', 's'];
@@ -11,10 +14,10 @@ const ROLE = { sb: 'SB（先に打つ）', bb: 'BB（オールインを受ける
 const OPT_KEY = 'yomisuji.drill.opts';
 const STORE = (() => { try { const s = globalThis.localStorage; s.getItem('x'); return s; } catch { return { getItem: () => null, setItem() {}, removeItem() {} }; } })();
 
-let opts = { kind: 'pf', role: 'both', band: 'all', edge: true, review: true };
+let opts = { kind: 'pf', role: 'both', band: 'all', edge: true, review: true, mn: 'all', mk: 'both' };
 try { opts = { ...opts, ...JSON.parse(STORE.getItem(OPT_KEY) || '{}') }; } catch { /* 壊れていれば既定のまま */ }
 let rec = loadDrill(STORE);
-let spot = null, result = null, hole = null, streak = 0, toy = null, toyPick = null;
+let spot = null, result = null, hole = null, streak = 0, toy = null, toyPick = null, m6 = null;   // m6 = 3〜6 人の問題
 
 const cardHtml = c => `<div class="card ${SUITCLS[c & 3]}"><b>${RANKS[c >> 2] === 'T' ? '10' : RANKS[c >> 2]}</b><i>${SUIT[c & 3]}</i></div>`;
 const bb = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'bb';
@@ -28,7 +31,16 @@ function stacksFor(band) {
 
 function next() {
   if (opts.kind === 'toy') { toy = makeToy(); toyPick = null; spot = null; result = null; render(); return; }
-  toy = null;
+  toy = null; m6 = null;
+  if (opts.kind === 'pf6') {
+    spot = null;
+    m6 = makeSpot6(Math.random, { n: opts.mn === 'all' ? MULTI_N : [Number(opts.mn)], kind: opts.mk === 'both' ? null : opts.mk, edge: opts.edge ? 0.6 : 0 });
+    const cs = CLASS_COMBOS[m6.cls];
+    hole = COMBOS[cs[Math.floor(Math.random() * cs.length)]];
+    result = null;
+    render();
+    return;
+  }
   spot = makeSpot(Math.random, { role: opts.role, stacks: stacksFor(opts.band), edge: opts.edge ? 0.6 : 0, review: opts.review ? missPool(rec) : [] });
   const combos = CLASS_COMBOS[spot.cls];
   hole = COMBOS[combos[Math.floor(Math.random() * combos.length)]];
@@ -37,6 +49,14 @@ function next() {
 }
 
 function answer(act) {
+  if (m6 && !result) {
+    result = grade6(m6, act);
+    streak = result.correct ? streak + 1 : 0;
+    rec = addMulti(rec, result);
+    saveDrill(STORE, rec);
+    render();
+    return;
+  }
   if (!spot || result) return;
   result = grade(spot, act);
   streak = result.correct ? streak + 1 : 0;
@@ -71,8 +91,31 @@ function toyQuestion() {
   return html + `<div class="dacts"><button class="dact next" id="dnext">次の問題<kbd>Enter</kbd></button></div></div>`;
 }
 
+// 3〜6 人のプッシュ/フォールドの問題（縮めたゲームの近似）
+function question6() {
+  const s = m6, open = s.q == null, acts = open ? ['push', 'fold'] : ['call', 'fold'], keys = open ? { push: 'A', fold: 'F' } : { call: 'C', fold: 'F' };
+  let html = `<div class="dq"><p class="dtag">近似（3 人以上は本物の均衡が分からないので、縮めたゲームの均衡の近似で答え合わせします）</p><p class="dsitu">${spotText6(s)}。</p><div class="dhand">${hole.map(cardHtml).join('')}<span>${className(s.cls)}</span></div>`;
+  if (!result) return html + `<div class="dacts">${acts.map(a => `<button class="dact ${a}" data-a="${a}">${NAME[a]}<kbd>${keys[a]}</kbd></button>`).join('')}</div></div>`;
+  const g = result, t = pushFold6(s.n, s.S), p1 = v => (v * 100).toFixed(1) + '%';
+  const head = { ok: ['dok', '正解'], mixed: ['dok', '正解（表では混ぜる手）'], close: ['dclose', 'ほぼ互角（表とは逆だが差は小さい）'], miss: ['dmiss', 'ミス'] }[g.verdict];
+  const rows = g.acts.map((a, i) => `<tr class="${a === g.act ? 'you' : ''}"><td>${NAME[a]}</td><td>${bb(g.ev[i])}</td><td>${pct(i === 0 ? g.freq : 1 - g.freq)}</td></tr>`).join('');
+  const why = open
+    ? `後ろの人が表どおりに受けてくるとしたときの値です。この手だと全員が降りるのは ${p1(g.fold)}。${g.callers.filter(c => c.p > 0.0005).map(c => `${posName(s.n, c.pos)} が受ける ${p1(c.p)}（勝率 ${p1(c.eq)}）`).join('、')}。`
+    : `${posName(s.n, s.p)} が表どおりの範囲（全体の ${pct(avg(t.push[s.p]))}）でオールインしてくるとしたときの値です。その範囲に対するこの手の勝率は ${p1(g.eq)}、コールが得になる境目の勝率は ${p1(g.need)} です。`;
+  const gn = tableGain(s.n, s.S), range = open ? t.push[s.p] : t.call[s.p][s.q];
+  html += `<div class="dfb ${head[0]}"><h3>${head[1]}${g.verdict === 'miss' || g.verdict === 'close' ? `<span>損 ${g.loss.toFixed(2)}bb</span>` : ''}</h3>
+    <table class="devs"><tr class="cols"><th></th><th>値（手の初めから）</th><th>表の頻度</th></tr>${rows}</table>
+    <p class="dimtxt">${why}${streak >= 3 ? ` 連続正解 ${streak}。` : ''}</p>
+    <h4>${s.n} 人・${s.S}bb で ${open ? `${posName(s.n, s.p)} が最初にオールインする手` : `${posName(s.n, s.p)} のオールインを ${posName(s.n, s.q)} が受ける手`}（全体の ${pct(avg(range))}）</h4>${gridHtml(range, open ? '#c98f2e' : '#3f9468', open ? 'オールイン' : 'コール', s.cls)}
+    <p class="dimtxt">この表の打ち方から 1 人だけ打ち方を替えて得られる量は、縮めたゲームの中で最大 ${gn.push.toFixed(4)}bb（入る側）・${gn.call.toFixed(4)}bb（受ける側）。2 人目のコール・相手どうしの札の重なり・順位の重み（ICM）は入っていません。</p></div>`;
+  return html + `<div class="dacts"><button class="dact next" id="dnext">次の問題<kbd>Enter</kbd></button></div></div>`;
+}
+// 範囲の大きさ（組み合わせの数の重み付き）
+const avg = f => { let a = 0, w = 0; for (let c = 0; c < 169; c++) { const n = CLASS_COMBOS[c].length; a += f[c] * n; w += n; } return a / w; };
+
 function question() {
   if (toy) return toyQuestion();
+  if (m6) return question6();
   const { role, S } = spot;
   const acts = role === 'sb' ? ['push', 'fold'] : ['call', 'fold'];
   const keys = role === 'sb' ? { push: 'A', fold: 'F' } : { call: 'C', fold: 'F' };
@@ -105,27 +148,32 @@ function feedback() {
 
 // 13×13 の表。色の幅が頻度、白枠があなたの手
 function grid(role, S, mine) {
-  const f = roleRange(role, S), color = role === 'sb' ? '#c98f2e' : '#3f9468';
+  return gridHtml(roleRange(role, S), role === 'sb' ? '#c98f2e' : '#3f9468', role === 'sb' ? 'オールイン' : 'コール', mine);
+}
+function gridHtml(f, color, actLabel, mine) {
   let cells = '';
   for (let i = 12; i >= 0; i--) for (let j = 12; j >= 0; j--) {
     const hi = Math.max(i, j), lo = Math.min(i, j), cls = i === j ? hi * 14 : i > j ? hi * 13 + lo : lo * 13 + hi;
     const p = f[cls] * 100;
     cells += `<i class="${cls === mine ? 'you' : ''}" title="${className(cls)} ${Math.round(p)}%" style="background:linear-gradient(90deg,${color} 0 ${p}%,#1b212c ${p}% 100%)">${RANKS[hi]}${RANKS[lo]}${i === j ? '' : i > j ? 's' : 'o'}</i>`;
   }
-  return `<div class="grid">${cells}</div><p class="legend"><b style="background:${color}"></b>${role === 'sb' ? 'オールイン' : 'コール'} <b style="background:#1b212c"></b>フォールド　白枠＝あなたの手</p>`;
+  return `<div class="grid">${cells}</div><p class="legend"><b style="background:${color}"></b>${actLabel} <b style="background:#1b212c"></b>フォールド　白枠＝あなたの手</p>`;
 }
 
 function side() {
   const s = drillSummary(rec);
   const opt = (name, v, label) => `<option value="${v}"${opts[name] === v ? ' selected' : ''}>${label}</option>`;
   let html = `<section><h2>出題の設定</h2>
-    <label class="drow">種類 <select id="o-kind">${opt('kind', 'pf', 'プッシュ/フォールド（1 対 1）')}${opt('kind', 'toy', 'リバーの釣り合い（おもちゃのゲーム）')}</select></label>
+    <label class="drow">種類 <select id="o-kind">${opt('kind', 'pf', 'プッシュ/フォールド（1 対 1）')}${opt('kind', 'pf6', 'プッシュ/フォールド（3〜6 人・近似）')}${opt('kind', 'toy', 'リバーの釣り合い（おもちゃのゲーム）')}</select></label>
+    <label class="drow"${opts.kind === 'pf6' ? '' : ' hidden'}>人数 <select id="o-mn">${opt('mn', 'all', '3〜6 人')}${MULTI_N.map(n => opt('mn', String(n), `${n} 人`)).join('')}</select></label>
+    <label class="drow"${opts.kind === 'pf6' ? '' : ' hidden'}>場面 <select id="o-mk">${opt('mk', 'both', '入る・受ける')}${opt('mk', 'open', '最初に入る')}${opt('mk', 'call', 'オールインを受ける')}</select></label>
     <label class="drow">役割 <select id="o-role">${opt('role', 'both', 'SB と BB')}${opt('role', 'sb', 'SB だけ')}${opt('role', 'bb', 'BB だけ')}</select></label>
     <label class="drow">深さ <select id="o-band">${opt('band', 'all', '1〜20bb')}${BANDS.map(([lo, hi]) => opt('band', `${lo}-${hi}`, `${lo}〜${hi}bb`)).join('')}</select></label>
     <label class="drow"><input type="checkbox" id="o-edge"${opts.edge ? ' checked' : ''}> 迷いやすい手を多めに出す</label>
     <label class="drow"><input type="checkbox" id="o-review"${opts.review ? ' checked' : ''}> 前に外した問題を混ぜる（いま ${missPool(rec).length} 問）</label></section>`;
   html += `<section><h2>成績</h2>`;
-  if (!s.all.n && !(rec.toy && rec.toy.n)) html += `<p class="dimtxt">まだ答えていません。</p>`;
+  const mu = rec.multi && rec.multi.n ? rec.multi : null;
+  if (!s.all.n && !(rec.toy && rec.toy.n) && !mu) html += `<p class="dimtxt">まだ答えていません。</p>`;
   else if (s.all.n) {
     html += `<p>${s.all.n} 問中 正解 ${s.all.ok}（${pct(s.all.ok / s.all.n)}）、損の合計 ${s.all.loss.toFixed(2)}bb</p>`;
     html += `<p class="dimtxt">直近 ${s.recent.n} 問: 正解 ${pct(s.recent.ok / s.recent.n)}、1 問あたりの損 ${(s.recent.loss / s.recent.n).toFixed(3)}bb</p>`;
@@ -137,8 +185,10 @@ function side() {
     if (s.weak) html += `<p class="dimtxt">損がいちばん大きいのは ${s.weak.role.toUpperCase()} の ${s.weak.lo}〜${s.weak.hi}bb です（1 問あたり ${(s.weak.loss / s.weak.n).toFixed(3)}bb）。</p>`;
   }
   if (rec.toy && rec.toy.n) html += `<p class="dimtxt">リバーの釣り合い: ${rec.toy.n} 問中 正解 ${rec.toy.ok}（${pct(rec.toy.ok / rec.toy.n)}）</p>`;
-  if (s.all.n || (rec.toy && rec.toy.n)) html += `<button class="ghost danger" id="o-clear">成績を消す</button>`;
+  if (mu) html += `<p class="dimtxt">3〜6 人（近似）: ${mu.n} 問中 正解 ${mu.ok}（${pct(mu.ok / mu.n)}）、損の合計 ${mu.loss.toFixed(2)}bb</p>`;
+  if (s.all.n || (rec.toy && rec.toy.n) || mu) html += `<button class="ghost danger" id="o-clear">成績を消す</button>`;
   html += `</section><section><h2>この練習について</h2><p class="dimtxt">1 対 1 のプッシュ/フォールド（SB 0.5bb・BB 1bb、アンティなし）は、計算で均衡がほぼ厳密に出せる局面です（CFR+、均衡からの遠さ 0.00001bb/ハンド未満）。値は相手が均衡どおりに打つときの期待値で、損はいちばん良い選び方との差です。勝率の表は 1 組 2500 回の試行で作っているので、境目の手は 1% ほどの誤差を含みます。</p>
+    <p class="dimtxt">「3〜6 人・近似」は、全員同じスタック（2〜12bb）で、最初に入る人はオールインか降りる、後ろは受けるか降りる、誰かが受けたら残りは降りる、という縮めたゲームを仮想プレイで解いた表で答え合わせします。3 人以上は均衡を厳密には出せないので、答えは近似です。</p>
     <p class="dimtxt">「リバーの釣り合い」は、賭ける側がナッツかブラフ、受ける側がブラフにだけ勝つ手、という形だけのゲームの厳密な均衡（ブラフの割合とコールの頻度）を問います。</p>
     <p class="dimtxt">キー: A＝オールイン、C＝コール、F＝フォールド、1〜4＝選択肢、Enter＝次の問題</p></section>`;
   return html;
@@ -148,13 +198,16 @@ function render() {
   $('drill-q').innerHTML = question();
   $('drill-side').innerHTML = side();
   const s = drillSummary(rec);
-  const tn = (rec.toy && rec.toy.n) || 0, tok = (rec.toy && rec.toy.ok) || 0;
+  const tn = ((rec.toy && rec.toy.n) || 0) + ((rec.multi && rec.multi.n) || 0), tok = ((rec.toy && rec.toy.ok) || 0) + ((rec.multi && rec.multi.ok) || 0);
   $('status').innerHTML = s.all.n + tn ? `正解 <b>${s.all.ok + tok}</b> / ${s.all.n + tn}` : '';
   for (const b of document.querySelectorAll('.dact[data-a]')) b.onclick = () => answer(b.dataset.a);
   for (const b of document.querySelectorAll('.dact[data-t]')) b.onclick = () => answerToy(Number(b.dataset.t));
   $('o-kind').onchange = e => setOpt('kind', e.target.value);
   $('o-review').onchange = e => setOpt('review', e.target.checked);
-  for (const id of ['o-role', 'o-band', 'o-edge', 'o-review']) $(id).disabled = opts.kind === 'toy';
+  for (const id of ['o-role', 'o-band', 'o-review']) $(id).disabled = opts.kind !== 'pf';
+  $('o-edge').disabled = opts.kind === 'toy';
+  $('o-mn').onchange = e => setOpt('mn', e.target.value);
+  $('o-mk').onchange = e => setOpt('mk', e.target.value);
   if ($('dnext')) { $('dnext').onclick = next; $('dnext').focus(); }
   $('o-role').onchange = e => setOpt('role', e.target.value);
   $('o-band').onchange = e => setOpt('band', e.target.value);
@@ -174,8 +227,8 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((result || (toy && toyPick != null)) && (k === 'enter' || k === ' ')) { e.preventDefault(); next(); return; }
   if (toy && toyPick == null && /^[1-4]$/.test(k)) { e.preventDefault(); answerToy(toy.choices[Number(k) - 1]); return; }
-  if (!result && spot) {
-    const map = spot.role === 'sb' ? { a: 'push', f: 'fold' } : { c: 'call', f: 'fold' };
+  if (!result && (spot || m6)) {
+    const map = (m6 ? m6.q == null : spot.role === 'sb') ? { a: 'push', f: 'fold' } : { c: 'call', f: 'fold' };
     if (map[k]) { e.preventDefault(); answer(map[k]); }
   }
 });
