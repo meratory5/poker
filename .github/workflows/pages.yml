@@ -1,0 +1,33 @@
+# GitHub Pages 用の静的なページを gh-pages ブランチに書き出す（2026-12-16）。
+# main に push したとき（と、Actions の画面から手で動かしたとき）に tools/build-pages.mjs を走らせ、
+# 出来たもの（CPU 戦とスポット練習だけ。サーバーの部品・テスト・説明は入らない）で gh-pages を置き換える。
+# 公開するには、GitHub の Settings > Pages で Source を「Deploy from a branch」、ブランチを gh-pages・/ (root) にする。
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --test
+      - run: node tools/build-pages.mjs out/pages
+      - name: push to gh-pages
+        working-directory: out/pages
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Pages from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

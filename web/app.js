@@ -15,6 +15,8 @@ import { loadProgress, saveProgress, clearProgress, upsertGame, modelSnapshot, r
 const $ = id => document.getElementById(id);
 let HUMAN = 0;      // 自分の席（オンラインではサーバーが決める）
 let online = null;  // オンライン対戦中の接続の情報
+// serverless = サーバーが無いと分かった（静的なページ）。serverSeen = このページを開いてから 1 度でも一覧が取れた
+let serverless = false, serverSeen = false;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const NAMES = ['ハル', 'ミオ', 'レン', 'ソラ', 'カイ'];
 const SUIT = ['♣', '♦', '♥', '♠'], SUITCLS = ['c', 'd', 'h', 's'];
@@ -581,11 +583,13 @@ function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを
   dialogBody = body;
   $('overlay').className = 'on';
   $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="1 対 1 のプッシュ/フォールド（本物の均衡が分かっている局面）を 1 問ずつ">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
+    <p class="empty" id="no-server"${serverless ? '' : ' hidden'}>オンライン対戦は、サーバー（node server.js・ポーカーを開く.bat）で開いたときだけ使えます。このページでは CPU 戦とスポット練習を遊べます。</p>
+    <div id="online-part"${serverless ? ' hidden' : ''}>
     <div class="or">オンライン対戦（ヒントなし。人が足りない席には CPU が入ります）</div>
     <div class="row"><input id="nick" maxlength="12" placeholder="名前" value="${esc(localStorage.getItem('nick') || '')}"><button class="act" id="go-online">おまかせで入る</button></div>
     <p class="empty" id="online-msg"></p><div class="tables" id="tables"><p class="empty">待っている卓を読み込んでいます…</p></div>
     <input id="tname" class="tname" maxlength="16" placeholder="卓の名前（任意・16 字まで。一覧に出ます）" autocomplete="off"><button class="act" id="go-new"></button><label class="switch privsw" title="合言葉を知っている人だけが入れる卓にする"><input type="checkbox" id="private"><span></span>知り合いだけ（一覧に出さない。合言葉で入る）</label>
-    <div class="row passrow"><input id="pass" maxlength="12" placeholder="合言葉（6 文字）" autocomplete="off" spellcheck="false"><button class="ghost" id="go-pass">合言葉で入る</button></div></div>`;
+    <div class="row passrow"><input id="pass" maxlength="12" placeholder="合言葉（6 文字）" autocomplete="off" spellcheck="false"><button class="ghost" id="go-pass">合言葉で入る</button></div></div></div>`;
   const mark = () => {
     $('overlay').querySelectorAll('.pick button').forEach(b => b.classList.toggle('on', Number(b.dataset.n) === nPlayers));
     $('go-new').textContent = `新しい卓を作る（${nPlayers === 2 ? '1 対 1' : `${nPlayers} 人卓`}）`;
@@ -674,11 +678,21 @@ function showProgress(back) {
 // 画面を閉じて CPU 戦を打っている間も #tables は隠れて残るので、overlay が出ているかで見る（直す前は CPU 戦の最中も 3 秒ごとに取り直していた）
 async function refreshTables() {
   const el = $('tables');
-  if (!el || online || $('overlay').className !== 'on') return;
+  if (!el || online || serverless || $('overlay').className !== 'on') return;
   let list;
-  try { list = (await (await fetch('/api/tables')).json()).tables; } catch { list = null; }
+  try {
+    const r = await fetch('/api/tables');
+    list = r.ok && (r.headers.get('content-type') || '').includes('json') ? (await r.json()).tables : null;
+  } catch { list = null; }
   if ($('tables') !== el) return;
-  if (!list || !list.length) { el.innerHTML = !list ? '<p class="empty">サーバーに繋がりません。オンライン対戦は node server.js（ポーカーを開く.bat）で開いたときだけ使えます。CPU 戦とスポット練習はこのままで遊べます。</p>' : '<p class="empty">待っている卓はありません。</p>'; return; }
+  if (!list) {
+    // 1 度も繋がっていなければ、静的なページ（GitHub Pages・ファイルを直接開いた）と見て、オンラインの入口を隠し、取り直しもやめる（2026-12-16）。
+    // 一度繋がった後に切れたときは、サーバーが起動し直されている途中かもしれないので、入口は残して取り直し続ける
+    if (!serverSeen) { serverless = true; $('online-part').hidden = true; $('no-server').hidden = false; return; }
+    el.innerHTML = '<p class="empty">サーバーに繋がりません。オンライン対戦は node server.js（ポーカーを開く.bat）で開いたときだけ使えます。CPU 戦とスポット練習はこのままで遊べます。</p>'; return;
+  }
+  serverSeen = true;
+  if (!list.length) { el.innerHTML = '<p class="empty">待っている卓はありません。</p>'; return; }
   // 卓の名前・人の名前は人が打った文字なので、HTML として読ませず textContent で入れる
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   el.replaceChildren(...list.map(t => {
