@@ -756,15 +756,16 @@ function streetSolved(c) {
   r.actions.forEach((a, i) => { agg[a.kind] = (agg[a.kind] || 0) + r.rangeFreq[i]; });
   c.notes.push(`あなたの推定レンジ全体では：${Object.entries(agg).filter(([, p]) => p >= 0.005).map(([k, p]) => `${word[k]} ${pc(p)}`).join(' / ')}`);
   c.notes.push(`解の精度：均衡からの遠さはポットの ${(Math.max(0, r.exploitability) / pot * 100).toFixed(1)}%（${r.hands[0]} 通り 対 ${r.hands[1]} 通り${r.iterations ? `、${r.iterations} 回の反復` : ''}）`);
-  // リバーは各アクションの値も出す（相手が解どおりに打つとしたときの期待値。2026-12-16）。頻度が混ざる手は値がほぼ同じになる、が見える
-  if (st.street === 3 && r.nodeAt) {
-    const nd = r.nodeAt([]), k = nd ? nd.index(my) : -1;
-    if (k >= 0) {
-      const v = nd.valuesOf(k), bb = st.bb || 1, best = Math.max(...v);
-      const lab = a => a.kind === 'bet' || a.kind === 'raise' ? `${word[a.kind]} ${a.allIn ? 'オールイン' : `${Math.round(a.add / bb * 10) / 10}bb`}` : word[a.kind];
-      c.notes.push(`各アクションの値（相手がこの解どおりに打つとき、この回りの始めから）：${r.actions.map((a, i) => `${lab(a)} ${v[i] >= 0 ? '+' : '−'}${Math.abs(v[i] / bb).toFixed(2)}bb${v[i] === best ? '（最大）' : ''}`).join(' / ')}${v.filter(x => best - x < 0.1 * bb).length > 1 ? '。値の差が 0.1bb 未満のアクションどうしは、解では混ぜて打つことが多い' : ''}`);
-      c.info.values = r.actions.map((a, i) => ({ kind: a.kind, add: a.add, value: v[i] }));
-    }
+  // リバーとターンは各アクションの値も出す（相手が解どおりに打つとしたときの期待値。2026-12-16）。頻度が混ざる手は値がほぼ同じになる、が見える。
+  // 値はこの判断の時点から数える（降りると ±0。ポットは取ったときに足す）。ターンは間引いた手の上での値（自分の手は keep で残る）
+  let vals = null;
+  if (st.street === 3 && r.nodeAt) { const nd = r.nodeAt([]), k = nd ? nd.index(my) : -1; if (k >= 0) vals = nd.valuesOf(k); }
+  else if (st.street === 2 && r.rootValues) { const rv = r.rootValues(), k = rv.idx.indexOf(my); if (k >= 0) vals = rv.values[k]; }
+  if (vals) {
+    const v = vals, bb = st.bb || 1, best = Math.max(...v);
+    const lab = a => a.kind === 'bet' || a.kind === 'raise' ? `${word[a.kind]} ${a.allIn ? 'オールイン' : `${Math.round(a.add / bb * 10) / 10}bb`}` : word[a.kind];
+    c.notes.push(`各アクションの値（相手がこの解どおりに打つとき、この判断の時点から）：${r.actions.map((a, i) => `${lab(a)} ${v[i] >= 0 ? '+' : '−'}${Math.abs(v[i] / bb).toFixed(2)}bb${v[i] === best ? '（最大）' : ''}`).join(' / ')}${v.filter(x => best - x < 0.1 * bb).length > 1 ? '。値の差が 0.1bb 未満のアクションどうしは、解では混ぜて打つことが多い' : ''}`);
+    c.info.values = r.actions.map((a, i) => ({ kind: a.kind, add: a.add, value: v[i] }));
   }
   r.actions.forEach((a, i) => {
     if (a.kind === 'bet' || a.kind === 'raise') c.add('raise', probs[i], a.allIn ? la.maxTo : me.bet + Math.max(10, Math.round(a.add / 10) * 10));

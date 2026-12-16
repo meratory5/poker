@@ -172,6 +172,11 @@ test('基準戦略から 1 対 1 のターンを解ける', () => {
   assert.ok(Math.abs(d.actions.reduce((s, a) => s + a.prob, 0) - 1) < 1e-9);
   const la = legalActions(h);
   for (const a of d.actions) if (a.type === 'raise') assert.ok(a.to <= la.maxTo && (a.to >= la.minTo || a.to === la.maxTo));
+  // ターンのヒントにも各アクションの値の行が出る（2026-12-16）
+  const line = d.info.notes.find(n => n.startsWith('各アクションの値（相手がこの解どおりに打つとき、この判断の時点から）'));
+  assert.ok(line && /（最大）/.test(line), line);
+  assert.ok(d.info.values.length >= 2);
+  assert.ok(d.info.values.every(x => Number.isFinite(x.value)));
 });
 
 test('ターンのソルバー: 手を間引いても偏らない（平らなレンジで全部降りる、にならない）', () => {
