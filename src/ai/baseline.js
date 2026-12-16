@@ -9,7 +9,7 @@ import { legalActions, potOf, seatsAfter } from '../core/game.js';
 import { classIndex, className, isSuited } from '../core/handclass.js';
 import { PCT, eqVsRange, rangeProb, softTop, nashPush, nashCall, callFreq, pushFold6, preflop6 } from './tables.js';
 import { readPreflop, classWeights, comboWeights, openPct, rangeRank, TUNE, TUNE_HU, TUNE_MW, applyActions, applyPolicy, limpNode } from './ranges.js';
-import { COMBOS } from '../core/handclass.js';
+import { COMBOS, CLASS_NCOMBOS } from '../core/handclass.js';
 import { equityVsRanges } from './equity.js';
 import { facingNode } from './offtree.js';
 import { icmPushFold, shareOf, blindFlow } from './icmpf.js';
@@ -556,7 +556,9 @@ function preflop(c) {
   // 勝率のうち実際に取れる割合。位置が悪いと減り、弱い手ほど減る（当たっても小さくしか勝てず、外れると降ろされる）
   const R = (ip ? 1 : 0.9) * (c.P.rLo + 0.35 * (1 - pct));
   c.info.eq = eq; c.info.potOdds = po;
-  c.notes.push(`相手の推定範囲（上位 ${pc(Math.min(1, pf.range[villain.seat].top * (adj.widen[villain.seat] || 1)))}）に対する勝率 ${pc(eq)}`);
+  // 範囲の大きさ: プッシュ/フォールドの表から取ったときは、その表の範囲の大きさ（組み合わせの数の重み付き）を出す（2026-12-16。前は表を使っても読みの範囲の「上位 X%」を出していて、勝率の計算に使った範囲と食い違っていた）
+  const topShown = c.info.pf6 ? vw.reduce((a, v, k) => a + v * CLASS_NCOMBOS[k], 0) / 1326 : Math.min(1, pf.range[villain.seat].top * (adj.widen[villain.seat] || 1));
+  c.notes.push(`相手の推定範囲（${c.info.pf6 ? '全体の' : '上位'} ${pc(topShown)}）に対する勝率 ${pc(eq)}`);
   c.notes.push(`コールに必要な勝率（ポットオッズ）${pc(po)}`);
 
   if (st.currentBet >= 0.4 * myTotal || !la.canRaise) {
