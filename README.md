@@ -45,6 +45,7 @@ CPU と 1 卓の短いトーナメントを打つブラウザゲーム。ヒン�
 
 ## GitHub（2026-12-16）
 
+- **AI が引き継ぐときの入口はリポジトリ直下の `CLAUDE.md`**（Claude Code が自動で読む）。読む順・利用者の方針・採用の条件・作業の決まり・いまの位置の要約。2026-12-16 に足した。それまで作業の決まりは親フォルダの `P:\project\CLAUDE.md` と AI の手元の記憶にしかなく、clone した先では読めなかった。
 - **非公開のリポジトリ `meratory5/poker`**（https://github.com/meratory5/poker）。ブランチは `main`。最初の取り込みは 84 ファイル。
 - 上げないもの（`.gitignore`）: `node_modules/`、`*.tmp.*`（編集の途中で残った仕様書の一時ファイル）、`*.done`（計測の印）、`out/`、`*.log`。
 - **はまった点: P:（pCloud）は持ち主を記録しないので、git が「dubious ownership」で止まる**。全体の設定に例外を足していないので、毎回 `git -c safe.directory=P:/project/poker <コマンド>` で打つ（全体の設定に足すなら `git config --global --add safe.directory P:/project/poker`）。`gh repo create --source .` も同じ理由で「git リポジトリではない」と失敗したので、`gh repo create meratory5/poker --private` で作ってから `git remote add` した。
