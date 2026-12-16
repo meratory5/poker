@@ -242,12 +242,42 @@ export function solveTurn({ board, ranges, pot, toCall = 0, stacks, checked = fa
       br += brValue[p]; brValue[p] /= M || 1;
     }
   }
+  // 両者が平均戦略で打つときの値（2026-12-16、スポット練習のターン用）。best と同じ形で、自分の番も平均戦略で混ぜる
+  function evalAvg(node, p, _rp, reachO, k, d) {
+    if (node.type === 'chance') return chance(node, p, null, reachO, d, evalAvg);
+    const L = lvl(d);
+    if (node.type !== 'act') return termValue(node, p, reachO, k, L.out);
+    const n = H[node.actor].n, nA = node.nA, vals = L.vals, np = H[p].n, s = strategyOf(node, k, true, L.s), r = L.r;
+    for (let i = 0; i < np; i++) vals[i] = 0;
+    for (let a = 0; a < nA; a++) {
+      if (node.actor === p) {
+        const v = evalAvg(node.acts[a].child, p, null, reachO, k, d + 1);
+        for (let i = 0; i < np; i++) vals[i] += s[a * n + i] * v[i];
+      } else {
+        for (let i = 0; i < n; i++) r[i] = reachO[i] * s[a * n + i];
+        const v = evalAvg(node.acts[a].child, p, null, r, k, d + 1);
+        for (let i = 0; i < np; i++) vals[i] += v[i];
+      }
+    }
+    return vals;
+  }
   const n0 = H[0].n, avg = strategyOf(root, -1, true, new Float32Array(root.nA * n0));
   const total = H[0].r.reduce((x, y) => x + y, 0);
   return {
     actions: root.acts.map(({ kind, add, allIn }) => ({ kind, add, allIn: !!allIn })),
     exploitability: M > 0 ? (br - B * M) / M : 0, hands: [H[0].n, H[1].n], iterations: T, brValue, ms: Date.now() - t0,
     rangeFreq: root.acts.map((_, a) => { let s = 0; for (let i = 0; i < n0; i++) s += H[0].r[i] * avg[a * n0 + i]; return s / total; }),
+    // 手番の人の手ごとに、根の各アクションの値（チップ。相手が平均戦略で打つとき。相手の手と重ならない重みで割る）。
+    // 値はこの判断の時点から数える（降りると 0。ポットは取ったときに足す）。返すのは { idx, weight, values[i][a], freq[i][a] }
+    rootValues() {
+      const den = termValue({ type: 'fold', folder: 0, c: [-1, 0] }, 0, H[1].r, -1, new Float64Array(NMAX)).slice(0, n0);
+      const per = root.acts.map(({ child }) => evalAvg(child, 0, null, H[1].r, -1, 1).slice(0, n0));
+      return {
+        idx: Array.from(H[0].idx), weight: Array.from(H[0].r),
+        values: Array.from({ length: n0 }, (_, i) => per.map(v => (den[i] > 0 ? v[i] / den[i] : 0) + 0)),
+        freq: Array.from({ length: n0 }, (_, i) => root.acts.map((_, a) => avg[a * n0 + i])),
+      };
+    },
     strategyFor(comboIndex) {
       const i = H[0].idx.indexOf(comboIndex);
       return i < 0 ? null : root.acts.map((_, a) => avg[a * n0 + i]);

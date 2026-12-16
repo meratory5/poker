@@ -125,7 +125,7 @@ export const spotHand = cls => className(cls);
 // ---------- 成績（localStorage。web/drill.js が使う）----------
 export const DRILL_KEY = 'yomisuji.drill.v1';
 const MAX_LOG = 300;
-export const emptyDrill = () => ({ v: 1, log: [], toy: { n: 0, ok: 0 }, multi: { n: 0, ok: 0, loss: 0 }, river: { n: 0, ok: 0, loss: 0 }, pre: { n: 0, ok: 0, loss: 0 } });   // log: [{ at, role, S, cls, act, loss, verdict }]、toy: リバーの釣り合いの問題の数と正解
+export const emptyDrill = () => ({ v: 1, log: [], toy: { n: 0, ok: 0 }, multi: { n: 0, ok: 0, loss: 0 }, river: { n: 0, ok: 0, loss: 0 }, pre: { n: 0, ok: 0, loss: 0 }, turn: { n: 0, ok: 0, loss: 0 } });   // log: [{ at, role, S, cls, act, loss, verdict }]、toy: リバーの釣り合いの問題の数と正解
 
 export function loadDrill(store) {
   try {
@@ -140,7 +140,8 @@ export function loadDrill(store) {
     const multi = { n: mn, ok: Number.isInteger(m.ok) && m.ok >= 0 && m.ok <= mn ? m.ok : 0, loss: Number.isFinite(m.loss) && m.loss >= 0 ? m.loss : 0 };
     // river: リバーの問題（drill-river.js）の数・正解・損の合計（2026-12-16）
     // pre: 1 対 1 のプリフロップ 12〜25bb の問題（drill-pre.js）
-    return { v: 1, log, toy: { n, ok }, multi, river: cnt(p.river), pre: cnt(p.pre) };
+    // turn: ターンの問題（drill-turn.js）
+    return { v: 1, log, toy: { n, ok }, multi, river: cnt(p.river), pre: cnt(p.pre), turn: cnt(p.turn) };
   } catch { return emptyDrill(); }
 }
 export function saveDrill(store, p) { try { store.setItem(DRILL_KEY, JSON.stringify(p)); return true; } catch { return false; } }
