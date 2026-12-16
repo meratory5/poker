@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 読み筋のタブのアイコン（2026-12-16、オリジナル）: 卓の緑の上に札 1 枚、札の中にヒントの頻度の棒 3 本 -->
+  <rect width="64" height="64" rx="14" fill="#123f38"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#b8975a" stroke-width="2.5"/>
+  <rect x="16" y="11" width="32" height="42" rx="5" fill="#e9e6dd" transform="rotate(-8 32 32)"/>
+  <g transform="rotate(-8 32 32)">
+    <rect x="21" y="20" width="22" height="6" rx="2" fill="#c98f2e"/>
+    <rect x="21" y="29" width="15" height="6" rx="2" fill="#3f9468"/>
+    <rect x="21" y="38" width="8" height="6" rx="2" fill="#5a6372"/>
+  </g>
+</svg>
