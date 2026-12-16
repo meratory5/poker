@@ -7,7 +7,7 @@ import { DRILL_STACKS, BANDS, makeSpot, grade, roleFreq, roleRange, explain, loa
 import { MULTI_N, makeSpot6, grade6, spotText6, posName, tableGain, addMulti } from '../src/ai/drill6.js';
 import { pushFold6 } from '../src/ai/tables.js';
 import { RIVER_STACKS, gradeRiver, actLabel, histText, addRiver, CLOSE_RIVER, MIX_RIVER } from '../src/ai/drill-river.js';
-import { gradeTurn, addTurn, turnHistText } from '../src/ai/drill-turn.js';
+import { gradeTurn, addTurn, turnHistText, CLOSE_TURN, MIX_TURN } from '../src/ai/drill-turn.js';
 import { PRE_STACKS, PRE_GROUPS, gradePre, pathText, addPre, CLOSE_PRE, MIX_PRE } from '../src/ai/drill-pre.js';
 
 const $ = id => document.getElementById(id);
@@ -164,7 +164,7 @@ function questionRiver() {
   const situ = `${s.S}bb の 1 対 1。SB が 2bb にオープンし、BB がコール。${T ? 'フロップは両者チェック。ターンで' : 'フロップとターンは両者チェック。'}ポット <b>${s.pot}bb</b>、残りは各 ${s.stacks[0]}bb。<br>あなたは <b>${s.actor}</b>${s.actor === 'BB' ? '（先に打つ）' : '（後に打つ）'}。${s.hist.length ? `ここまで: ${hText}。` : 'あなたが先に打つ番です。'}`;
   let html = `<div class="dq">${tag}<p class="dsitu">${situ}</p><div class="dboard">${s.board.map(cardHtml).join('')}</div><div class="dhand">${s.combo.map(cardHtml).join('')}<span>${className(s.cls)}</span></div>`;
   if (!result) return html + `<div class="dacts">${s.actions.map((a, i) => `<button class="dact" data-a="${i}">${actLabel(a, s.pot)}<kbd>${i + 1}</kbd></button>`).join('')}</div></div>`;
-  const g = result, close = T ? 0.1 : CLOSE_RIVER, mix = T ? 0.1 : MIX_RIVER;
+  const g = result, close = T ? CLOSE_TURN : CLOSE_RIVER, mix = T ? MIX_TURN : MIX_RIVER;
   const head = { ok: ['dok', '正解'], mixed: ['dok', '正解（均衡では混ぜる手）'], close: ['dclose', 'ほぼ互角（均衡とは違うが差は小さい）'], miss: ['dmiss', 'ミス'] }[g.verdict];
   const rows = s.actions.map((a, i) => `<tr class="${i === g.act ? 'you' : ''}"><td>${actLabel(a, s.pot)}</td><td>${bb(s.values[i])}</td><td>${pct(s.freq[i])}</td><td>${pct(s.rangeFreq[i])}</td></tr>`).join('');
   const valNote = T ? '値は、相手がこの均衡どおりに打つとしたときの期待値で、この判断の時点から数えます（降りると ±0、ポットは取ったときに足す）。'
