@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DRILL_STACKS, spotValues, grade, makeSpot, roleFreq, loadDrill, saveDrill, addResult, drillSummary, emptyDrill, DRILL_KEY, spotHand } from '../src/ai/drill.js';
+import { DRILL_STACKS, spotValues, grade, makeSpot, roleFreq, explain, missPool, makeToy, gradeToy, addToy, toyBluff, toyCall, TOY_SIZES, loadDrill, saveDrill, addResult, drillSummary, emptyDrill, DRILL_KEY, spotHand } from '../src/ai/drill.js';
 import { makeRng } from '../src/core/cards.js';
 
 const cls = name => [...Array(169).keys()].find(c => spotHand(c) === name);
@@ -22,6 +22,15 @@ test('drill: 値は均衡の表と食い違わない（押す手は押した方�
   // 既知の点: 10bb で SB は 57.9% を押す。AA を押す値はフォールド（−0.5）より大きい
   assert.ok(Math.abs(roleFreq('sb', 10) - 0.579) < 0.002);
   assert.ok(spotValues('sb', 10, cls('AA')).ev[0] > 2.5);
+});
+
+test('drill: 値の中身（降りる確率・勝率・境目）から値を組み直すと一致し、境目の勝率の側に答えがある', () => {
+  for (const S of [1, 4, 10, 17, 20]) for (const role of ['sb', 'bb']) for (let c = 0; c < 169; c += 7) {
+    const x = explain(role, S, c), v = spotValues(role, S, c);
+    const ev = role === 'sb' ? x.fold + (1 - x.fold) * (2 * x.eq - 1) * S : (2 * x.eq - 1) * S;
+    assert.ok(Math.abs(ev - v.ev[0]) < 1e-9, `${role} ${S} ${spotHand(c)}`);
+    if (Math.abs(v.ev[0] - v.ev[1]) > 1e-6) assert.equal(x.eq > x.need, v.ev[0] > v.ev[1], `${role} ${S} ${spotHand(c)}`);
+  }
 });
 
 test('drill: 採点（正解・ほぼ互角・ミス・混ぜる手）', () => {
@@ -86,6 +95,43 @@ test('drill: 成績の保存・壊れたデータ・集計', () => {
   assert.equal(sb15.n, 12);
   assert.ok(s.weak && s.weak.role === 'sb' && s.weak.lo === 1, '3bb で降り続けたので SB 1〜5bb がいちばん損');
   assert.equal(saveDrill({ setItem() { throw new Error('full'); } }, p), false);
+});
+
+test('drill: 復習（外したままの問題）と、リバーの釣り合いの問題', () => {
+  const aa = cls('AA'), k9 = cls('K9o');
+  let p = emptyDrill();
+  p = addResult(p, { role: 'sb', S: 3, cls: aa }, grade({ role: 'sb', S: 3, cls: aa }, 'fold'));
+  p = addResult(p, { role: 'bb', S: 10, cls: k9 }, grade({ role: 'bb', S: 10, cls: k9 }, 'fold'));
+  assert.deepEqual(missPool(p), [{ role: 'bb', S: 10, cls: k9 }, { role: 'sb', S: 3, cls: aa }]);
+  p = addResult(p, { role: 'sb', S: 3, cls: aa }, grade({ role: 'sb', S: 3, cls: aa }, 'push'));
+  assert.deepEqual(missPool(p), [{ role: 'bb', S: 10, cls: k9 }], '正解した問題は復習から抜ける');
+  const r = makeRng(5);
+  let rev = 0;
+  for (let i = 0; i < 300; i++) { const s = makeSpot(r, { role: 'bb', stacks: [10], review: missPool(p) }); if (s.review) { rev++; assert.equal(s.cls, k9); } }
+  assert.ok(rev > 50 && rev < 150, String(rev));
+  // 設定に合わない復習は出さない
+  for (let i = 0; i < 50; i++) assert.ok(!makeSpot(r, { role: 'sb', stacks: [10], review: missPool(p) }).review);
+  // おもちゃのゲーム: 既知の値（ポットの賭けでブラフ 1/3・コール 1/2）。選択肢は 4 つで答えを含み、3 ポイント以上離れる
+  assert.ok(Math.abs(toyBluff(1) - 1 / 3) < 1e-12 && Math.abs(toyCall(1) - 0.5) < 1e-12);
+  for (const f of TOY_SIZES) {
+    // ブラフの割合で受けるとコールが損得なし、コールの頻度で打つとブラフが損得なし
+    const b = toyBluff(f), c = toyCall(f);
+    assert.ok(Math.abs(b * (1 + f) - (1 - b) * f) < 1e-12);
+    assert.ok(Math.abs((1 - c) * 1 - c * f) < 1e-12);
+  }
+  for (let i = 0; i < 200; i++) {
+    const q = makeToy(r);
+    assert.equal(q.choices.length, 4);
+    assert.ok(q.choices.includes(q.correct));
+    const sorted = q.choices.slice().sort((a, b) => a - b);
+    for (let j = 1; j < 4; j++) assert.ok(sorted[j] - sorted[j - 1] >= 3);
+    assert.ok(gradeToy(q, q.correct)); assert.ok(!gradeToy(q, q.choices.find(v => v !== q.correct)));
+  }
+  const t = addToy(addToy(emptyDrill(), true), false);
+  assert.deepEqual(t.toy, { n: 2, ok: 1 });
+  const st = memStore(); saveDrill(st, t); assert.deepEqual(loadDrill(st).toy, { n: 2, ok: 1 });
+  st.setItem(DRILL_KEY, JSON.stringify({ v: 1, log: [], toy: { n: 1, ok: 5 } }));
+  assert.deepEqual(loadDrill(st).toy, { n: 1, ok: 0 }, '正解が問題数より多いのは壊れている');
 });
 
 // 静的なページ（node なし、どこかのファイル置き場）でも開けるように、画面の読み込みは相対パスにしてある

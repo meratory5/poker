@@ -27,6 +27,24 @@ export function spotValues(role, S, cls) {
   return { acts: ['call', 'fold'], ev: [w > 0 ? ev / w : -1, -1], freq: PF.call[k][cls] };
 }
 
+// 値の中身（なぜその答えか）。SB: 相手が降りる確率 fold、受けられたときの勝率 eq、オールインがフォールド（−0.5）と同じ値になる勝率 need。
+// BB: 相手のオールインの範囲に対する勝率 eq、コールが得になる勝率 need = (S − 1) / 2S（コールの値 (2eq − 1)·S がフォールドの −1 を上回る境目）
+export function explain(role, S, cls) {
+  const k = si(S);
+  if (role === 'sb') {
+    const call = PF.call[k];
+    let wc = 0, w = 0, e = 0;
+    for (let j = 0; j < N; j++) { const x = W[cls * N + j]; w += x; wc += x * call[j]; e += x * call[j] * EQ[cls * N + j]; }
+    const fold = 1 - wc / w, eq = wc > 0 ? e / wc : 0.5;
+    const need = fold < 1 ? ((-0.5 - fold) / (1 - fold) / S + 1) / 2 : 0;
+    return { fold, eq, need: Math.max(0, Math.min(1, need)) };
+  }
+  const push = PF.push[k];
+  let wp = 0, e = 0;
+  for (let i = 0; i < N; i++) { const x = W[i * N + cls] * push[i]; wp += x; e += x * (1 - EQ[i * N + cls]); }
+  return { eq: wp > 0 ? e / wp : 0.5, need: (S - 1) / (2 * S) };
+}
+
 // 局面の全体の頻度（その深さで押す・受ける手の割合）
 export const roleFreq = (role, S) => (role === 'sb' ? PF.pushFreq : PF.callFreq)[si(S)];
 // 169 通りの頻度（表の色に使う）
@@ -57,8 +75,40 @@ export function makeSpot(rng = Math.random, opts = {}) {
     for (let c = 0; c < N; c++) { const v = spotValues(role, S, c); if (Math.abs(v.ev[0] - v.ev[1]) < 1) pool.push(c); }
     if (!pool.length) pool = null;
   }
+  // 復習: opts.review（missPool の結果）があれば、その一部を出す。設定（役割・深さ）に合うものだけ
+  const rev = (opts.review || []).filter(x => x.role === role && stacks.includes(x.S));
+  if (rev.length && rng() < (opts.reviewRate ?? 0.3)) { const x = rev[Math.floor(rng() * rev.length) % rev.length]; return { role, S: x.S, cls: x.cls, review: true }; }
   return { role, S, cls: pick(pool, rng) };
 }
+
+// 間違えたまま（その後に同じ問題で正解していない）の問題。新しい順に最大 limit 件
+export function missPool(p, limit = 30) {
+  const last = new Map();
+  for (const r of p.log) { const k = r.role + ':' + r.S + ':' + r.cls; last.delete(k); last.set(k, r); }
+  return [...last.values()].filter(r => r.verdict === 'miss').slice(-limit).reverse().map(r => ({ role: r.role, S: r.S, cls: r.cls }));
+}
+
+// ---------- リバーの釣り合い（おもちゃのゲーム。2026-12-16）----------
+// 賭ける側はナッツかブラフ（ブラフは必ず負ける）、受ける側はブラフにだけ勝つ手、という形の均衡は計算で厳密に出る（「GTOは計算できるか」のリバーの節と同じ形）。
+// ポット P に B を賭けるとき: 賭けの中のブラフの割合 = B / (P + 2B)（受ける側のコールが損得なしになる）、受ける側がコールする割合 = P / (P + B)（ブラフが損得なしになる）。
+export const TOY_SIZES = [0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1, 1.5, 2];
+export const toyBluff = f => f / (1 + 2 * f);   // f = B / P
+export const toyCall = f => 1 / (1 + f);
+export const sizeLabel = f => (Math.abs(f - 1 / 3) < 1e-9 ? '1/3' : Math.abs(f - 2 / 3) < 1e-9 ? '2/3' : String(f)) + ' ポット';
+
+export function makeToy(rng = Math.random) {
+  const f = TOY_SIZES[Math.floor(rng() * TOY_SIZES.length) % TOY_SIZES.length];
+  const kind = rng() < 0.5 ? 'bluff' : 'call';
+  const fn = kind === 'bluff' ? toyBluff : toyCall, answer = fn(f);
+  // 選択肢: ほかの賭けの大きさでの答えと、もう一方の式の答えから、答えと 3 ポイント以上離れた 3 つ
+  const cands = [...TOY_SIZES.map(fn), ...TOY_SIZES.map(kind === 'bluff' ? toyCall : toyBluff)].map(v => Math.round(v * 100));
+  const picked = [Math.round(answer * 100)];
+  const order = cands.map(v => [v, rng()]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  for (const v of order) if (picked.length < 4 && picked.every(u => Math.abs(u - v) >= 3)) picked.push(v);
+  const choices = picked.map(v => [v, rng()]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  return { kind, f, answer, choices, correct: Math.round(answer * 100) };
+}
+export const gradeToy = (q, pctChosen) => pctChosen === q.correct;
 
 // 組み合わせの数で重みを付けて 1 つ選ぶ（AKo は 12 通り、AA は 6 通り、AKs は 4 通り）
 function pick(pool, rng) {
@@ -75,7 +125,7 @@ export const spotHand = cls => className(cls);
 // ---------- 成績（localStorage。web/drill.js が使う）----------
 export const DRILL_KEY = 'yomisuji.drill.v1';
 const MAX_LOG = 300;
-export const emptyDrill = () => ({ v: 1, log: [] });   // log: [{ at, role, S, cls, act, loss, verdict }]
+export const emptyDrill = () => ({ v: 1, log: [], toy: { n: 0, ok: 0 } });   // log: [{ at, role, S, cls, act, loss, verdict }]、toy: リバーの釣り合いの問題の数と正解
 
 export function loadDrill(store) {
   try {
@@ -83,15 +133,17 @@ export function loadDrill(store) {
     if (!p || p.v !== 1 || !Array.isArray(p.log)) return emptyDrill();
     const log = p.log.filter(r => r && (r.role === 'sb' || r.role === 'bb') && DRILL_STACKS.includes(r.S) && Number.isInteger(r.cls) && r.cls >= 0 && r.cls < N
       && typeof r.act === 'string' && Number.isFinite(r.loss) && r.loss >= 0 && typeof r.verdict === 'string').slice(-MAX_LOG);
-    return { v: 1, log };
+    const t = p.toy || {}, n = Number.isInteger(t.n) && t.n >= 0 ? t.n : 0, ok = Number.isInteger(t.ok) && t.ok >= 0 && t.ok <= n ? t.ok : 0;
+    return { v: 1, log, toy: { n, ok } };
   } catch { return emptyDrill(); }
 }
 export function saveDrill(store, p) { try { store.setItem(DRILL_KEY, JSON.stringify(p)); return true; } catch { return false; } }
 
 export function addResult(p, spot, g, at = Date.now()) {
   const log = [...p.log, { at, role: spot.role, S: spot.S, cls: spot.cls, act: g.act, loss: Math.round(g.loss * 1000) / 1000, verdict: g.verdict }];
-  return { v: 1, log: log.slice(-MAX_LOG) };
+  return { v: 1, log: log.slice(-MAX_LOG), toy: p.toy || { n: 0, ok: 0 } };
 }
+export const addToy = (p, ok) => ({ ...p, toy: { n: (p.toy?.n || 0) + 1, ok: (p.toy?.ok || 0) + (ok ? 1 : 0) } });
 
 // 集計: 全体・直近 20 問・役割×深さの帯ごと（どこで損をしているか）
 export const BANDS = [[1, 5], [6, 10], [11, 15], [16, 20]];
