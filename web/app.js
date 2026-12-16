@@ -582,7 +582,7 @@ let dialogBody = null;
 function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを CPU と打ちます。ヒントをオンにすると、自分の番に基準戦略（GTO の近似）の頻度と理由が右に出ます。</p>') {
   dialogBody = body;
   $('overlay').className = 'on';
-  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="1 問ずつの練習: プッシュ/フォールド（1 対 1 は本物の均衡、3〜6 人は近似）とリバー（その場で解く）">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
+  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="1 問ずつの練習: プッシュ/フォールド（1 対 1 は本物の均衡、3〜6 人は近似）、リバー（その場で解く）、1 対 1 のプリフロップ 12〜25bb（縮めたゲームをその場で解く・近似）">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
     <p class="empty" id="no-server"${serverless ? '' : ' hidden'}>オンライン対戦は、サーバー（node server.js・ポーカーを開く.bat）で開いたときだけ使えます。このページでは CPU 戦とスポット練習を遊べます。</p>
     <div id="online-part"${serverless ? ' hidden' : ''}>
     <div class="or">オンライン対戦（ヒントなし。人が足りない席には CPU が入ります）</div>
@@ -650,10 +650,11 @@ function progressHtml() {
 // スポット練習（web/drill.html）の成績の 1 行。答えていなければ出さない
 function drillLine() {
   const d = loadDrill(STORE), s = drillSummary(d), tn = d.toy.n, mn = d.multi.n;
-  if (!s.all.n && !tn && !mn && !(d.river && d.river.n)) return '';
+  if (!s.all.n && !tn && !mn && !(d.river && d.river.n) && !(d.pre && d.pre.n)) return '';
   const parts = [];
   if (s.all.n) parts.push(`プッシュ/フォールド ${s.all.n} 問・正解 ${pc(s.all.ok / s.all.n)}・1 問あたりの損 ${(s.all.loss / s.all.n).toFixed(2)}bb`);
   if (mn) parts.push(`3〜6 人（近似）${mn} 問・正解 ${pc(d.multi.ok / mn)}・1 問あたりの損 ${(d.multi.loss / mn).toFixed(2)}bb`);
+  if (d.pre && d.pre.n) parts.push(`プリフロップ 12〜25bb（近似）${d.pre.n} 問・正解 ${pc(d.pre.ok / d.pre.n)}・1 問あたりの損 ${(d.pre.loss / d.pre.n).toFixed(2)}bb`);
   if (d.river && d.river.n) parts.push(`リバー（その場で解く）${d.river.n} 問・正解 ${pc(d.river.ok / d.river.n)}・1 問あたりの損 ${(d.river.loss / d.river.n).toFixed(2)}bb`);
   if (tn) parts.push(`リバーの釣り合い ${tn} 問・正解 ${pc(d.toy.ok / tn)}`);
   return `<h4>スポット練習</h4><p>${parts.join('、')}。<a href="drill.html">練習を開く</a></p>`;
