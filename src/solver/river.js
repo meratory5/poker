@@ -173,5 +173,61 @@ export function solveRiver({ board, ranges, pot, toCall = 0, stacks, checked = f
       const i = H[0].idx.indexOf(comboIndex);
       return i < 0 ? null : root.acts.map((_, a) => avg[a * n0 + i]);
     },
+    // 木の中の 1 つのノード（path = 根からのアクションの番号の並び）。両者が平均戦略で打ったときの、
+    // そのノードの手番の人の手ごとの到達重み・頻度・各アクションの値（2026-12-16、スポット練習のリバー）。
+    // 値はリバーが始まった時点から見た損得（チップ）。根で降りる・チェックして相手もチェックで負けるなどを含む。
+    // 相手の手と重なる分は引いてあり、相手の到達重みで割った「この手を持っているときの期待値」。
+    nodeAt(path = []) { return nodeAt(path); },
   };
+
+  // 両者とも平均戦略で打つときの、p の手ごとの値（相手の到達重みを掛けた合計）
+  function evalAvg(node, p, reachO) {
+    if (node.type !== 'act') return termValue(node, p, reachO);
+    const n = H[node.actor].n, nA = node.acts.length, s = strategyOf(node, true), vals = new Float64Array(H[p].n);
+    for (let a = 0; a < nA; a++) {
+      if (node.actor === p) {
+        const v = evalAvg(node.acts[a].child, p, reachO);
+        for (let i = 0; i < n; i++) vals[i] += s[a * n + i] * v[i];
+      } else {
+        const ro = new Float64Array(n);
+        for (let i = 0; i < n; i++) ro[i] = reachO[i] * s[a * n + i];
+        const v = evalAvg(node.acts[a].child, p, ro);
+        for (let i = 0; i < vals.length; i++) vals[i] += v[i];
+      }
+    }
+    return vals;
+  }
+  function nodeAt(path) {
+    let node = root;
+    const reach = [Float64Array.from(H[0].r), Float64Array.from(H[1].r)], hist = [];
+    for (const a of path) {
+      if (!node || node.type !== 'act' || !node.acts[a]) return null;
+      const q = node.actor, n = H[q].n, s = strategyOf(node, true);
+      for (let i = 0; i < n; i++) reach[q][i] *= s[a * n + i];
+      hist.push({ actor: q, kind: node.acts[a].kind, add: node.acts[a].add, allIn: !!node.acts[a].allIn });
+      node = node.acts[a].child;
+    }
+    if (!node || node.type !== 'act') return null;
+    const q = node.actor, o = 1 - q, n = H[q].n, nA = node.acts.length, s = strategyOf(node, true);
+    // 相手の、自分の札と重ならない到達重み（1 チップ払う終端で取り出す）
+    const nc = termValue({ type: 'fold', folder: o, c: [0, 0] }, q, reach[o]);
+    const bPay = B;   // 上の終端は相手が降りて B を取る形なので、B で割り戻す
+    const values = node.acts.map(act => evalAvg(act.child, q, reach[o]));
+    let reachTot = 0, oppTot = 0;
+    for (let i = 0; i < n; i++) reachTot += reach[q][i];
+    for (let i = 0; i < H[o].n; i++) oppTot += reach[o][i];
+    return {
+      actor: q, hist, actions: node.acts.map(({ kind, add, allIn }) => ({ kind, add, allIn: !!allIn })),
+      reachTotal: reachTot, oppReachTotal: oppTot,
+      // ここに来る割合（その人の範囲全体の重みに対する到達重み）。ほとんど来ないノードは平均戦略が収束しない
+      reachShare: reachTot / Math.max(1e-12, H[q].r.reduce((x, y) => x + y, 0)), oppReachShare: oppTot / Math.max(1e-12, H[o].r.reduce((x, y) => x + y, 0)),
+      rangeFreq: node.acts.map((_, a) => { let z = 0; for (let i = 0; i < n; i++) z += reach[q][i] * s[a * n + i]; return reachTot > 0 ? z / reachTot : 0; }),
+      combos: Array.from({ length: n }, (_, i) => H[q].idx[i]),
+      reachOf: i => reach[q][i],
+      // i は combos の中の番号
+      freqOf: i => node.acts.map((_, a) => s[a * n + i]),
+      valuesOf: i => { const w = nc[i] / bPay; return values.map(v => (w > 0 ? v[i] / w : 0) + 0); },   // + 0 で −0 を 0 に
+      index: comboIndex => H[q].idx.indexOf(comboIndex),
+    };
+  }
 }

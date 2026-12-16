@@ -322,3 +322,6 @@ a.ghost { color: inherit; text-decoration: none; text-align: center; display: in
 
 /* hidden 属性を CSS の display より強くする（オンラインの入口を隠す。2026-12-16） */
 [hidden] { display: none !important; }
+
+/* リバーの練習のボード（2026-12-16） */
+.dboard { display: flex; gap: 6px; margin: 14px 0 4px; }
