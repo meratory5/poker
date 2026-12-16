@@ -140,6 +140,10 @@ test('リバーのソルバー: 全ハンドどうしでも収束し、基準戦
   const d = decide(h, h.toAct, { solve: true });
   assert.equal(d.info.source, 'solved');
   assert.ok(Math.abs(d.actions.reduce((s, a) => s + a.prob, 0) - 1) < 1e-9);
+  // リバーのヒントには各アクションの値の行が出る（2026-12-16）。値は bb、最大のものに印
+  const line = d.info.notes.find(n => n.startsWith('各アクションの値'));
+  assert.ok(line && /（最大）/.test(line) && /bb/.test(line), line);
+  assert.ok(Array.isArray(d.info.values) && d.info.values.length >= 2 && d.info.values.every(x => Number.isFinite(x.value)));
 });
 
 test('ターンのソルバー: 賭けが無ければ値は勝率どおり、賭けがあれば均衡に近づく', () => {
