@@ -582,7 +582,7 @@ let dialogBody = null;
 function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを CPU と打ちます。ヒントをオンにすると、自分の番に基準戦略（GTO の近似）の頻度と理由が右に出ます。</p>') {
   dialogBody = body;
   $('overlay').className = 'on';
-  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="1 対 1 のプッシュ/フォールド（本物の均衡が分かっている局面）を 1 問ずつ">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
+  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="プッシュ/フォールドの局面を 1 問ずつ（1 対 1 は本物の均衡、3〜6 人は近似）">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
     <p class="empty" id="no-server"${serverless ? '' : ' hidden'}>オンライン対戦は、サーバー（node server.js・ポーカーを開く.bat）で開いたときだけ使えます。このページでは CPU 戦とスポット練習を遊べます。</p>
     <div id="online-part"${serverless ? ' hidden' : ''}>
     <div class="or">オンライン対戦（ヒントなし。人が足りない席には CPU が入ります）</div>
@@ -621,7 +621,7 @@ function guide(back) {
       <li><b>判定を見る</b>：打った手がヒントで何 % の手だったかが「進行」の欄に出ます。ハンドの後は「このハンドを振り返る」（V）で 1 手ずつ見直せます。</li>
       <li><b>終わったら</b>：見直すとよい局面の一覧と、大きく負けた後に打ち方が変わっていなかったか（自分のチルト）が出ます。「これまでの記録」で、ゲームごとのヒントとの一致の推移と通算の傾向を見られます（記録はこのブラウザの中だけに残ります）。</li>
     </ol>
-    <p class="dimtxt">「スポット練習」では、1 対 1 のプッシュ/フォールド（計算でほぼ厳密な均衡が出せる局面）だけを 1 問ずつ出し、外したときの損を bb で見せます。</p>
+    <p class="dimtxt">「スポット練習」では、1 対 1 のプッシュ/フォールド（計算でほぼ厳密な均衡が出せる局面）を 1 問ずつ出し、外したときの損を bb で見せます。3〜6 人のプッシュ/フォールド（縮めたゲームの近似と明記）と、リバーの釣り合いの問題も選べます。</p>
     <p class="dimtxt">ヒントは基準の 1 つです。基準戦略は同じ局面でも手を頻度どおりに混ぜるので、毎回第一候補を選ぶ必要はありません。オンライン対戦ではヒントは出ません。</p>
     <p class="dimtxt">キー：F / C / R、H ヒントの切り替え、V 振り返り、Space 次のハンド、Esc この画面を閉じる。</p>
     <button class="act next" id="guide-close">わかった</button></div>`;
@@ -649,10 +649,11 @@ function progressHtml() {
 }
 // スポット練習（web/drill.html）の成績の 1 行。答えていなければ出さない
 function drillLine() {
-  const d = loadDrill(STORE), s = drillSummary(d), tn = d.toy.n;
-  if (!s.all.n && !tn) return '';
+  const d = loadDrill(STORE), s = drillSummary(d), tn = d.toy.n, mn = d.multi.n;
+  if (!s.all.n && !tn && !mn) return '';
   const parts = [];
   if (s.all.n) parts.push(`プッシュ/フォールド ${s.all.n} 問・正解 ${pc(s.all.ok / s.all.n)}・1 問あたりの損 ${(s.all.loss / s.all.n).toFixed(2)}bb`);
+  if (mn) parts.push(`3〜6 人（近似）${mn} 問・正解 ${pc(d.multi.ok / mn)}・1 問あたりの損 ${(d.multi.loss / mn).toFixed(2)}bb`);
   if (tn) parts.push(`リバーの釣り合い ${tn} 問・正解 ${pc(d.toy.ok / tn)}`);
   return `<h4>スポット練習</h4><p>${parts.join('、')}。<a href="drill.html">練習を開く</a></p>`;
 }

@@ -514,6 +514,8 @@ function preflop(c) {
       c.info.source = 'pushfold';
       if (useIcm && !pf.limpers) fgsNote(c, pct, fg);
       c.notes.push(`有効スタック ${effBB.toFixed(1)}bb。オールインの期待値は降りるのに比べて ${evBB >= 0 ? '+' : ''}${evBB.toFixed(2)}bb（後ろ ${opps.length} 人が${t6 ? `、${act.length} 人・${t6.depth}bb のプッシュ/フォールドの表の範囲` : '均衡に近い範囲'}で受けると仮定）`);
+      // 全員が降りる確率（2026-12-16。スポット練習の 3〜6 人の答えと同じ見方。オールインが得になる理由の大きな部分なので、見えるようにする）
+      if (opps.length) c.notes.push(`この手だと後ろ ${opps.length} 人が全員降りるのは ${pc(allFold)}（そのときは場の ${(pot / bb).toFixed(1)}bb を取る）`);
       if (la.canRaise) c.add('raise', p, la.maxTo);
       else { c.notes.push('残りが受ける額以下なので、受ける（コール）がそのままオールインになる'); c.add('call', p); }
       c.add(alt, 1 - p);

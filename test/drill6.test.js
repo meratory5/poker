@@ -51,3 +51,13 @@ test('3〜6 人の練習: 出題・採点・成績の保存', () => {
   assert.deepEqual(loadDrill({ getItem: () => JSON.stringify({ v: 1, log: [], multi: { n: 3, ok: 9, loss: -1 } }) }).multi, { n: 3, ok: 0, loss: 0 });
   assert.deepEqual(loadDrill({ getItem: () => JSON.stringify({ v: 1, log: [] }) }).multi, { n: 0, ok: 0, loss: 0 });
 });
+
+test('ゲームのヒント: 3〜6 人のプッシュ/フォールドで「後ろが全員降りる確率」を出す（チップだけの卓）', async () => {
+  const { createHand } = await import('../src/core/game.js');
+  const { decide } = await import('../src/ai/baseline.js');
+  const st = createHand({ stacks: Array(6).fill(160), button: 5, sb: 10, bb: 20, rng: makeRng(3) });
+  st.payouts = [1];   // 勝者総取り = 順位の重みなし
+  const r = decide(st, st.toAct);
+  assert.equal(r.info.source, 'pushfold');
+  assert.ok(r.info.notes.some(n => /後ろ 5 人が全員降りるのは \d+%（そのときは場の 1\.5bb を取る）/.test(n)), r.info.notes.join('\n'));
+});
