@@ -16,7 +16,9 @@ const server = createServer(async (req, res) => {
     if (await handleApi(req, res, url)) return;
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end('bad request'); return; }   // 壊れた % の並び（前はここで例外が出てサーバーごと落ちた）
-    if (path === '/') path = '/web/index.html';
+    // 画面の中の読み込みは相対パス（静的なページとしても開けるように、2026-12-16）。/ のままだと相対パスが / から解決されるので、/web/ へ送る
+    if (path === '/' || path === '/web') { res.writeHead(302, { Location: '/web/' + url.search }).end(); return; }
+    if (path === '/web/') path = '/web/index.html';
     const file = normalize(join(ROOT, path));
     if (!file.startsWith(ROOT) || !/^[\\/](web|src)[\\/]/.test(file.slice(ROOT.length - 1))) { res.writeHead(404).end('not found'); return; }
     // gzip と ETag（304）は src/server/static.js（2026-12-06、9 回目。前は毎回そのままの中身を全部送っていた）

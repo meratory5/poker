@@ -82,7 +82,7 @@ function makeSolver() {
   const finish = (job, res) => { if (job) job.done(res); };
   const failAll = () => { dead = true; clearTimeout(timer); const all = [cur, ...q.splice(0)]; cur = null; if (w) w.terminate(); w = null; for (const j of all) finish(j, null); };
   const boot = () => {
-    w = new Worker('/web/worker.js', { type: 'module' });
+    w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     w.onmessage = e => { clearTimeout(timer); const j = cur; cur = null; if (j && j.id === e.data.id) finish(j, e.data.error ? null : e.data.res); pump(); };
     // Worker ごと落ちた（読み込めない・中で例外）: 待っている仕事は全部 null で返し、以後は呼び手が本体で計算する
     w.onerror = failAll;
@@ -579,7 +579,7 @@ let dialogBody = null;
 function dialog(body = '<h3>読み筋</h3><p>1 卓の短いトーナメントを CPU と打ちます。ヒントをオンにすると、自分の番に基準戦略（GTO の近似）の頻度と理由が右に出ます。</p>') {
   dialogBody = body;
   $('overlay').className = 'on';
-  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
+  $('overlay').innerHTML = `<div class="dialog">${typeof body === 'function' ? body() : body}<div class="row links"><button class="ghost" id="open-guide">遊び方</button><button class="ghost" id="open-progress">これまでの記録</button><a class="ghost" href="drill.html" title="1 対 1 のプッシュ/フォールド（本物の均衡が分かっている局面）を 1 問ずつ">スポット練習</a></div><div class="pick"><button data-n="6">6 人卓</button><button data-n="4">4 人卓</button><button data-n="2">1 対 1</button></div><button class="act next" id="go">CPU と打つ</button>
     <div class="or">オンライン対戦（ヒントなし。人が足りない席には CPU が入ります）</div>
     <div class="row"><input id="nick" maxlength="12" placeholder="名前" value="${esc(localStorage.getItem('nick') || '')}"><button class="act" id="go-online">おまかせで入る</button></div>
     <p class="empty" id="online-msg"></p><div class="tables" id="tables"><p class="empty">待っている卓を読み込んでいます…</p></div>
@@ -616,6 +616,7 @@ function guide(back) {
       <li><b>判定を見る</b>：打った手がヒントで何 % の手だったかが「進行」の欄に出ます。ハンドの後は「このハンドを振り返る」（V）で 1 手ずつ見直せます。</li>
       <li><b>終わったら</b>：見直すとよい局面の一覧と、大きく負けた後に打ち方が変わっていなかったか（自分のチルト）が出ます。「これまでの記録」で、ゲームごとのヒントとの一致の推移と通算の傾向を見られます（記録はこのブラウザの中だけに残ります）。</li>
     </ol>
+    <p class="dimtxt">「スポット練習」では、1 対 1 のプッシュ/フォールド（計算でほぼ厳密な均衡が出せる局面）だけを 1 問ずつ出し、外したときの損を bb で見せます。</p>
     <p class="dimtxt">ヒントは基準の 1 つです。基準戦略は同じ局面でも手を頻度どおりに混ぜるので、毎回第一候補を選ぶ必要はありません。オンライン対戦ではヒントは出ません。</p>
     <p class="dimtxt">キー：F / C / R、H ヒントの切り替え、V 振り返り、Space 次のハンド、Esc この画面を閉じる。</p>
     <button class="act next" id="guide-close">わかった</button></div>`;
@@ -667,7 +668,7 @@ async function refreshTables() {
   let list;
   try { list = (await (await fetch('/api/tables')).json()).tables; } catch { list = null; }
   if ($('tables') !== el) return;
-  if (!list || !list.length) { el.innerHTML = !list ? '<p class="empty">サーバーに繋がりません。</p>' : '<p class="empty">待っている卓はありません。</p>'; return; }
+  if (!list || !list.length) { el.innerHTML = !list ? '<p class="empty">サーバーに繋がりません。オンライン対戦は node server.js（ポーカーを開く.bat）で開いたときだけ使えます。CPU 戦とスポット練習はこのままで遊べます。</p>' : '<p class="empty">待っている卓はありません。</p>'; return; }
   // 卓の名前・人の名前は人が打った文字なので、HTML として読ませず textContent で入れる
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   el.replaceChildren(...list.map(t => {
