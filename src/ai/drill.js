@@ -111,7 +111,7 @@ export function makeToy(rng = Math.random) {
 export const gradeToy = (q, pctChosen) => pctChosen === q.correct;
 
 // 組み合わせの数で重みを付けて 1 つ選ぶ（AKo は 12 通り、AA は 6 通り、AKs は 4 通り）
-function pick(pool, rng) {
+export function pick(pool, rng) {
   const list = pool || Array.from({ length: N }, (_, c) => c);
   let total = 0;
   for (const c of list) total += CLASS_NCOMBOS[c];
@@ -125,7 +125,7 @@ export const spotHand = cls => className(cls);
 // ---------- 成績（localStorage。web/drill.js が使う）----------
 export const DRILL_KEY = 'yomisuji.drill.v1';
 const MAX_LOG = 300;
-export const emptyDrill = () => ({ v: 1, log: [], toy: { n: 0, ok: 0 } });   // log: [{ at, role, S, cls, act, loss, verdict }]、toy: リバーの釣り合いの問題の数と正解
+export const emptyDrill = () => ({ v: 1, log: [], toy: { n: 0, ok: 0 }, multi: { n: 0, ok: 0, loss: 0 } });   // log: [{ at, role, S, cls, act, loss, verdict }]、toy: リバーの釣り合いの問題の数と正解
 
 export function loadDrill(store) {
   try {
@@ -134,14 +134,17 @@ export function loadDrill(store) {
     const log = p.log.filter(r => r && (r.role === 'sb' || r.role === 'bb') && DRILL_STACKS.includes(r.S) && Number.isInteger(r.cls) && r.cls >= 0 && r.cls < N
       && typeof r.act === 'string' && Number.isFinite(r.loss) && r.loss >= 0 && typeof r.verdict === 'string').slice(-MAX_LOG);
     const t = p.toy || {}, n = Number.isInteger(t.n) && t.n >= 0 ? t.n : 0, ok = Number.isInteger(t.ok) && t.ok >= 0 && t.ok <= n ? t.ok : 0;
-    return { v: 1, log, toy: { n, ok } };
+    // multi: 3〜6 人のプッシュ/フォールドの問題（drill6.js）の数・正解・損の合計（2026-12-16）
+    const m = p.multi || {}, mn = Number.isInteger(m.n) && m.n >= 0 ? m.n : 0;
+    const multi = { n: mn, ok: Number.isInteger(m.ok) && m.ok >= 0 && m.ok <= mn ? m.ok : 0, loss: Number.isFinite(m.loss) && m.loss >= 0 ? m.loss : 0 };
+    return { v: 1, log, toy: { n, ok }, multi };
   } catch { return emptyDrill(); }
 }
 export function saveDrill(store, p) { try { store.setItem(DRILL_KEY, JSON.stringify(p)); return true; } catch { return false; } }
 
 export function addResult(p, spot, g, at = Date.now()) {
   const log = [...p.log, { at, role: spot.role, S: spot.S, cls: spot.cls, act: g.act, loss: Math.round(g.loss * 1000) / 1000, verdict: g.verdict }];
-  return { v: 1, log: log.slice(-MAX_LOG), toy: p.toy || { n: 0, ok: 0 } };
+  return { ...p, v: 1, log: log.slice(-MAX_LOG), toy: p.toy || { n: 0, ok: 0 } };
 }
 export const addToy = (p, ok) => ({ ...p, toy: { n: (p.toy?.n || 0) + 1, ok: (p.toy?.ok || 0) + (ok ? 1 : 0) } });
 
