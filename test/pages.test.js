@@ -14,7 +14,7 @@ test('静的なページ: 要るものだけが入り、相対の参照が全部
   const out = mkdtempSync(join(tmpdir(), 'pages-'));
   try {
     execFileSync(process.execPath, [join(root, 'tools/build-pages.mjs'), out], { cwd: root });   // 出力先は絶対パス（cwd がどこでもそこに書く。2026-12-16 に join で cwd の下へ書いていたのを直した）
-    for (const f of ['index.html', 'web/index.html', 'web/drill.html', 'web/app.js', 'web/worker.js', 'web/drill-worker.js', 'src/ai/drill-river.js', '.nojekyll']) assert.ok(existsSync(join(out, f)), f);
+    for (const f of ['index.html', 'web/index.html', 'web/drill.html', 'web/app.js', 'web/worker.js', 'web/drill-worker.js', 'src/ai/drill-river.js', 'src/ai/drill-pre.js', '.nojekyll']) assert.ok(existsSync(join(out, f)), f);
     // サーバーの部品・テスト・道具・説明は入れない
     for (const f of ['server.js', 'src/server', 'test', 'tools', 'docs', 'CLAUDE.md', 'README.md']) assert.ok(!existsSync(join(out, f)), f);
     let refs = 0;

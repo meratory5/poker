@@ -52,7 +52,9 @@ export function buildTree(S, extraOpen = []) {
 }
 
 // pct = 分類ごとの強さの順位（0 最強 … 1 最弱）。rLo = 一番弱い手が勝率のうち取れる割合、pos = 位置の差、play = 手の性質の効き
-export function solvePreflopHU(E, W, S, iters = 1500, { pct = null, rLo = 0.5, pos = 0.1, play = 0.08, extraOpen = [] } = {}) {
+// fixed = ノードを受け取り、平均戦略（分類 × アクション、N*k）を返す関数。渡すと解かずにその戦略を使う（表の値を出すとき。2026-12-16）
+export function solvePreflopHU(E, W, S, iters = 1500, { pct = null, rLo = 0.5, pos = 0.1, play = 0.08, extraOpen = [], fixed = null } = {}) {
+  if (fixed) iters = 0;
   const nodes = buildTree(S, extraOpen);
   const pl = new Float64Array(N);          // 手の性質の補正（スーテッド・連結・ペアは勝率より少し多く取れる）
   for (let c = 0; c < N; c++) {
@@ -144,6 +146,7 @@ export function solvePreflopHU(E, W, S, iters = 1500, { pct = null, rLo = 0.5, p
       let z = 0; for (let a = 0; a < k; a++) z += n.sum[i * k + a];
       for (let a = 0; a < k; a++) n.avg[i * k + a] = z > 0 ? n.sum[i * k + a] / z : 1 / k;
     }
+    if (fixed) { const f = fixed(n); if (f && f.length === N * k) n.avg = Float64Array.from(f); }
   }
   let totalW = 0; for (let i = 0; i < N * N; i++) totalW += W[i];
   const total = v => v.reduce((a, x) => a + x, 0) / totalW;
@@ -168,5 +171,32 @@ export function solvePreflopHU(E, W, S, iters = 1500, { pct = null, rLo = 0.5, p
     reach(kid, prev);
   };
   reach(nodes[0], ones);
-  return { S, nodes, value, exploitability, brOf: p => total(walk(nodes[0], p, ones, ones, 0, 'br')) };
+  // path（'r'・'cr' など）のノードで、手番の人の分類ごとの各アクションの値（bb、ハンドの初めから。相手は平均戦略で打つ）。
+  // 相手の到達確率は、根からその筋をたどって相手の平均戦略を掛けたもの。値は「相手の分類の重み（W × 到達確率）」で割った期待値
+  const nodeValues = path => {
+    let n = nodes[0];
+    const ro = new Float64Array(N).fill(1);
+    let target = nodes.find(x => x.path === path);
+    if (!target) return null;
+    for (let d = 0; d < path.length; d++) {
+      const next = path.slice(0, d + 1), a = n.kids.findIndex(kid => !kid.terminal && kid.path === next);
+      if (a < 0) return null;
+      if (n.player !== target.player) { const k = n.actions.length; for (let j = 0; j < N; j++) ro[j] *= n.avg[j * k + a]; }
+      n = n.kids[a];
+    }
+    const q = target.player, norm = new Float64Array(N);
+    for (let i = 0; i < N; i++) { let z = 0; for (let j = 0; j < N; j++) z += W[i * N + j] * ro[j]; norm[i] = z; }
+    const vals = target.kids.map(kid => walk(kid, q, ones, ro, 0, 'avg'));
+    // 手番の人が自分の平均戦略でここまで来る確率（分類ごと）と、両者の「範囲のうちここに来る割合」
+    const own = new Float64Array(N).fill(1);
+    { let m = nodes[0]; for (let d = 0; d < path.length; d++) { const next = path.slice(0, d + 1), a = m.kids.findIndex(kid => !kid.terminal && kid.path === next), k = m.actions.length; if (m.player === q) for (let i = 0; i < N; i++) own[i] *= m.avg[i * k + a]; m = m.kids[a]; } }
+    const share = r => { let z = 0, t = 0; for (let i = 0; i < N; i++) { z += rowW[i] * r[i]; t += rowW[i]; } return z / t; };
+    const k = target.actions.length;
+    return {
+      player: q, actions: target.actions, norm, reach: own, share: share(own), oppShare: share(ro),
+      freq: cls => Array.from({ length: k }, (_, a) => target.avg[cls * k + a]),
+      value: (cls, a) => (norm[cls] > 0 ? vals[a][cls] / norm[cls] : 0) + 0,
+    };
+  };
+  return { S, nodes, value, exploitability, brOf: p => total(walk(nodes[0], p, ones, ones, 0, 'br')), nodeValues };
 }
