@@ -3,12 +3,12 @@
 // 種類を選んだときだけ出し、画面に「近似」と出す（2026-12-16）。
 import { RANKS } from '../src/core/cards.js';
 import { CLASS_COMBOS, COMBOS, className } from '../src/core/handclass.js';
-import { DRILL_STACKS, BANDS, makeSpot, grade, roleFreq, roleRange, explain, loadDrill, saveDrill, addResult, drillSummary, emptyDrill, missPool, makeToy, gradeToy, addToy, toyBluff, toyCall, sizeLabel } from '../src/ai/drill.js';
+import { DRILL_STACKS, BANDS, makeSpot, grade, roleFreq, roleRange, explain, loadDrill, saveDrill, addResult, drillSummary, emptyDrill, missPool, makeToy, gradeToy, addToy, toyBluff, toyCall, sizeLabel, addSolved, situationKey, weakestSituation } from '../src/ai/drill.js';
 import { MULTI_N, makeSpot6, grade6, spotText6, posName, tableGain, addMulti } from '../src/ai/drill6.js';
 import { pushFold6 } from '../src/ai/tables.js';
-import { RIVER_STACKS, gradeRiver, actLabel, histText, addRiver, CLOSE_RIVER, MIX_RIVER } from '../src/ai/drill-river.js';
-import { gradeTurn, addTurn, turnHistText, CLOSE_TURN, MIX_TURN } from '../src/ai/drill-turn.js';
-import { PRE_STACKS, PRE_GROUPS, gradePre, pathText, addPre, CLOSE_PRE, MIX_PRE } from '../src/ai/drill-pre.js';
+import { RIVER_STACKS, gradeRiver, actLabel, histText, CLOSE_RIVER, MIX_RIVER } from '../src/ai/drill-river.js';
+import { gradeTurn, turnHistText, CLOSE_TURN, MIX_TURN } from '../src/ai/drill-turn.js';
+import { PRE_STACKS, PRE_GROUPS, gradePre, pathText, CLOSE_PRE, MIX_PRE } from '../src/ai/drill-pre.js';
 
 const $ = id => document.getElementById(id);
 const SUIT = ['♣', '♦', '♥', '♠'], SUITCLS = ['c', 'd', 'h', 's'];
@@ -123,7 +123,7 @@ function answer(act) {
   if (rv && !result) {
     result = rv.kind === 'pre' ? gradePre(rv, Number(act)) : rv.kind === 'turn' ? gradeTurn(rv, Number(act)) : gradeRiver(rv, Number(act));
     streak = result.correct ? streak + 1 : 0;
-    rec = rv.kind === 'pre' ? addPre(rec, result) : rv.kind === 'turn' ? addTurn(rec, result) : addRiver(rec, result);
+    rec = addSolved(rec, rv.kind, result, situationKey(rv.kind, rv));
     saveDrill(STORE, rec);
     render();
     prefetch();
@@ -286,6 +286,11 @@ function gridHtml(f, color, actLabel, mine) {
   return `<div class="grid">${cells}</div><p class="legend"><b style="background:${color}"></b>${actLabel} <b style="background:#1b212c"></b>フォールド　白枠＝あなたの手</p>`;
 }
 
+// その場で解く問題の成績に足す 1 文: 損がいちばん大きい場面（3 問以上答えた場面から）
+function weakText(r) {
+  const w = weakestSituation(r);
+  return w ? `。損がいちばん大きいのは「${w.label}」（${w.n} 問、1 問あたり ${(w.loss / w.n).toFixed(3)}bb）` : '';
+}
 function side() {
   const s = drillSummary(rec);
   const opt = (name, v, label) => `<option value="${v}"${opts[name] === v ? ' selected' : ''}>${label}</option>`;
@@ -316,9 +321,9 @@ function side() {
   }
   if (rec.toy && rec.toy.n) html += `<p class="dimtxt">リバーの釣り合い: ${rec.toy.n} 問中 正解 ${rec.toy.ok}（${pct(rec.toy.ok / rec.toy.n)}）</p>`;
   if (mu) html += `<p class="dimtxt">3〜6 人（近似）: ${mu.n} 問中 正解 ${mu.ok}（${pct(mu.ok / mu.n)}）、損の合計 ${mu.loss.toFixed(2)}bb</p>`;
-  if (tu) html += `<p class="dimtxt">ターン（その場で解く）: ${tu.n} 問中 正解 ${tu.ok}（${pct(tu.ok / tu.n)}）、損の合計 ${tu.loss.toFixed(2)}bb</p>`;
-  if (ru) html += `<p class="dimtxt">リバー（その場で解く）: ${ru.n} 問中 正解 ${ru.ok}（${pct(ru.ok / ru.n)}）、損の合計 ${ru.loss.toFixed(2)}bb</p>`;
-  if (pu) html += `<p class="dimtxt">プリフロップ 12〜25bb（近似）: ${pu.n} 問中 正解 ${pu.ok}（${pct(pu.ok / pu.n)}）、損の合計 ${pu.loss.toFixed(2)}bb</p>`;
+  if (tu) html += `<p class="dimtxt">ターン（その場で解く）: ${tu.n} 問中 正解 ${tu.ok}（${pct(tu.ok / tu.n)}）、損の合計 ${tu.loss.toFixed(2)}bb${weakText(tu)}</p>`;
+  if (ru) html += `<p class="dimtxt">リバー（その場で解く）: ${ru.n} 問中 正解 ${ru.ok}（${pct(ru.ok / ru.n)}）、損の合計 ${ru.loss.toFixed(2)}bb${weakText(ru)}</p>`;
+  if (pu) html += `<p class="dimtxt">プリフロップ 12〜25bb（近似）: ${pu.n} 問中 正解 ${pu.ok}（${pct(pu.ok / pu.n)}）、損の合計 ${pu.loss.toFixed(2)}bb${weakText(pu)}</p>`;
   if (s.all.n || (rec.toy && rec.toy.n) || mu || ru || pu || tu) html += `<button class="ghost danger" id="o-clear">成績を消す</button>`;
   html += `</section><section><h2>この練習について</h2><p class="dimtxt">1 対 1 のプッシュ/フォールド（SB 0.5bb・BB 1bb、アンティなし）は、計算で均衡がほぼ厳密に出せる局面です（CFR+、均衡からの遠さ 0.00001bb/ハンド未満）。値は相手が均衡どおりに打つときの期待値で、損はいちばん良い選び方との差です。勝率の表は 1 組 2500 回の試行で作っているので、境目の手は 1% ほどの誤差を含みます。</p>
     <p class="dimtxt">「3〜6 人・近似」は、全員同じスタック（2〜12bb）で、最初に入る人はオールインか降りる、後ろは受けるか降りる、誰かが受けたら残りは降りる、という縮めたゲームを仮想プレイで解いた表で答え合わせします。3 人以上は均衡を厳密には出せないので、答えは近似です。</p>

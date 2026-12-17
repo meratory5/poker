@@ -136,13 +136,52 @@ export function loadDrill(store) {
     const t = p.toy || {}, n = Number.isInteger(t.n) && t.n >= 0 ? t.n : 0, ok = Number.isInteger(t.ok) && t.ok >= 0 && t.ok <= n ? t.ok : 0;
     // multi: 3〜6 人のプッシュ/フォールドの問題（drill6.js）の数・正解・損の合計（2026-12-16）
     const m = p.multi || {}, mn = Number.isInteger(m.n) && m.n >= 0 ? m.n : 0;
-    const cnt = x => { const q = x || {}, k = Number.isInteger(q.n) && q.n >= 0 ? q.n : 0; return { n: k, ok: Number.isInteger(q.ok) && q.ok >= 0 && q.ok <= k ? q.ok : 0, loss: Number.isFinite(q.loss) && q.loss >= 0 ? q.loss : 0 }; };
+    const cnt0 = x => { const q = x || {}, k = Number.isInteger(q.n) && q.n >= 0 ? q.n : 0; return { n: k, ok: Number.isInteger(q.ok) && q.ok >= 0 && q.ok <= k ? q.ok : 0, loss: Number.isFinite(q.loss) && q.loss >= 0 ? q.loss : 0 }; };
+    // by: 場面ごとの内訳（2026-12-17）。知っている場面の名前だけ残す
+    const cnt = x => {
+      const r = cnt0(x);
+      if (x && x.by && typeof x.by === 'object') {
+        const by = {};
+        for (const [k, v] of Object.entries(x.by)) if (SITUATIONS[k] && v && typeof v === 'object') by[k] = cnt0(v);
+        if (Object.keys(by).length) r.by = by;
+      }
+      return r;
+    };
     const multi = { n: mn, ok: Number.isInteger(m.ok) && m.ok >= 0 && m.ok <= mn ? m.ok : 0, loss: Number.isFinite(m.loss) && m.loss >= 0 ? m.loss : 0 };
     // river: リバーの問題（drill-river.js）の数・正解・損の合計（2026-12-16）
     // pre: 1 対 1 のプリフロップ 12〜25bb の問題（drill-pre.js）
     // turn: ターンの問題（drill-turn.js）
     return { v: 1, log, toy: { n, ok }, multi, river: cnt(p.river), pre: cnt(p.pre), turn: cnt(p.turn) };
   } catch { return emptyDrill(); }
+}
+// その場で解く問題（リバー・ターン・プリフロップ 12〜25bb）の場面の名前（2026-12-17）。成績の by の鍵
+export const SITUATIONS = {
+  'bb-first': 'BB が先に打つ', 'sb-checked': 'チェックされた後の SB', 'sb-facebet': 'ベットを受ける SB', 'bb-facebet': 'ベットを受ける BB',
+  'pre-first': 'SB の最初', 'pre-vsopen': 'SB の入り方を受ける BB', 'pre-later': 'レイズ・オールインを受ける（その先）',
+};
+// 問題から場面の鍵を作る。kind = 'river' | 'turn' | 'pre'
+export function situationKey(kind, spot) {
+  if (kind === 'pre') return spot.path === '' ? 'pre-first' : spot.path.length === 1 ? 'pre-vsopen' : 'pre-later';
+  if (kind === 'turn') return { first: 'bb-first', check: 'sb-checked', bet: 'sb-facebet' }[spot.path] || null;
+  const p = spot.path || [];
+  return p.length === 0 ? 'bb-first' : p.length === 1 ? (p[0] === 0 ? 'sb-checked' : 'sb-facebet') : 'bb-facebet';
+}
+// 成績に足す（場面の内訳つき）
+export function addSolved(p, kind, g, key) {
+  const r = p[kind] || { n: 0, ok: 0, loss: 0 }, ok = g.correct ? 1 : 0;
+  const out = { ...r, n: r.n + 1, ok: r.ok + ok, loss: r.loss + g.loss };
+  if (key && SITUATIONS[key]) {
+    const b = (r.by && r.by[key]) || { n: 0, ok: 0, loss: 0 };
+    out.by = { ...(r.by || {}), [key]: { n: b.n + 1, ok: b.ok + ok, loss: b.loss + g.loss } };
+  }
+  return { ...p, [kind]: out };
+}
+// 損がいちばん大きい場面（3 問以上答えた場面のうち、1 問あたりの損が最大。損 0 なら出さない）
+export function weakestSituation(r) {
+  if (!r || !r.by) return null;
+  let best = null;
+  for (const [k, v] of Object.entries(r.by)) if (v.n >= 3 && v.loss > 0 && (!best || v.loss / v.n > best.loss / best.n)) best = { key: k, label: SITUATIONS[k], ...v };
+  return best;
 }
 export function saveDrill(store, p) { try { store.setItem(DRILL_KEY, JSON.stringify(p)); return true; } catch { return false; } }
 
