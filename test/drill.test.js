@@ -159,3 +159,29 @@ test('web: 画面の読み込みは相対パスで、指している先のファ
     assert.ok(!/['"]\/(web|src)\//.test(js), `${f} に / から始まる web・src のパスがある`);
   }
 });
+
+test('solved drills: results are kept by situation, and the weakest situation is found', async () => {
+  const { addSolved, situationKey, weakestSituation, loadDrill, emptyDrill, SITUATIONS } = await import('../src/ai/drill.js');
+  assert.equal(situationKey('river', { path: [] }), 'bb-first');
+  assert.equal(situationKey('river', { path: [0] }), 'sb-checked');
+  assert.equal(situationKey('river', { path: [2] }), 'sb-facebet');
+  assert.equal(situationKey('river', { path: [0, 1] }), 'bb-facebet');
+  assert.equal(situationKey('turn', { path: 'bet' }), 'sb-facebet');
+  assert.equal(situationKey('pre', { path: '' }), 'pre-first');
+  assert.equal(situationKey('pre', { path: 'r' }), 'pre-vsopen');
+  assert.equal(situationKey('pre', { path: 'cra' }), 'pre-later');
+  let d = emptyDrill();
+  for (let k = 0; k < 3; k++) d = addSolved(d, 'turn', { correct: false, loss: 0.2 }, 'sb-facebet');
+  for (let k = 0; k < 3; k++) d = addSolved(d, 'turn', { correct: true, loss: 0 }, 'bb-first');
+  d = addSolved(d, 'turn', { correct: false, loss: 5 }, 'sb-checked');   // 1 問だけの場面は選ばない
+  assert.deepEqual({ n: d.turn.n, ok: d.turn.ok }, { n: 7, ok: 3 });
+  assert.equal(weakestSituation(d.turn).key, 'sb-facebet');
+  assert.equal(weakestSituation(d.turn).label, SITUATIONS['sb-facebet']);
+  assert.equal(weakestSituation(emptyDrill().turn), null);
+  // 保存して読み直しても内訳が残り、知らない鍵は捨てる
+  const raw = JSON.parse(JSON.stringify(d));
+  raw.turn.by.bogus = { n: 9, ok: 0, loss: 1 };
+  const back = loadDrill({ getItem: () => JSON.stringify(raw) });
+  assert.deepEqual(Object.keys(back.turn.by).sort(), ['bb-first', 'sb-checked', 'sb-facebet']);
+  assert.equal(back.turn.by['sb-facebet'].n, 3);
+});
