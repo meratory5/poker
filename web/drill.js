@@ -28,27 +28,66 @@ try { if (typeof Worker === 'function') rvWorker = new Worker(new URL('./drill-w
 const RIVER_PATHS_OF = { both: null, act: [[], [0]], face: [[1], [2], [0, 1], [0, 2]] };
 const SOLVED = k => k === 'river' || k === 'pre' || k === 'turn';
 const TURN_PATHS_OF = { both: null, act: ['first', 'check'], face: ['bet'] };   // その場で解く種類
-function requestRiver() {
-  const kind = opts.kind, id = ++rvId;
-  const o = kind === 'pre'
+// その場で解く種類の出題の設定（ワーカーに渡す形）
+function solvedOpts(kind) {
+  return kind === 'pre'
     ? { stacks: opts.ps === 'all' ? PRE_STACKS : [Number(opts.ps)], paths: PRE_GROUPS[opts.pp] || undefined, edge: opts.edge ? 0.6 : 0 }
     : { stacks: opts.rs === 'all' ? RIVER_STACKS : [Number(opts.rs)], paths: (kind === 'turn' ? TURN_PATHS_OF : RIVER_PATHS_OF)[opts.rp] || undefined, edge: opts.edge ? 0.6 : 0 };
+}
+// ワーカーへの頼みは id で返事を振り分ける（先読みと、いま待っている問題が重なることがある。2026-12-17）
+const waiting = new Map();
+function ask(kind, o, cb) {
+  const id = ++rvId;
+  if (rvWorker) {
+    waiting.set(id, cb);
+    rvWorker.onmessage = e => { const f = waiting.get(e.data && e.data.id); if (f) { waiting.delete(e.data.id); f(e.data); } };
+    rvWorker.onerror = () => { rvWorker = null; const fs = [...waiting.values()]; waiting.clear(); for (const f of fs) f({ retry: true }); };
+    rvWorker.postMessage({ id, kind, opts: o });
+    return id;
+  }
+  setTimeout(async () => {
+    try {
+      if (kind === 'pre') { const { makePreSpot } = await import('../src/ai/drill-pre.js'); cb({ spot: makePreSpot(Math.random, o) }); }
+      else if (kind === 'turn') { const { makeTurnSpot } = await import('../src/ai/drill-turn.js'); cb({ spot: makeTurnSpot(Math.random, o) }); }
+      else { const { makeRiverSpot } = await import('../src/ai/drill-river.js'); cb({ spot: makeRiverSpot(Math.random, o) }); }
+    }
+    catch (err) { cb({ error: String(err && err.message || err) }); }
+  }, 30);
+  return id;
+}
+// 先読み: 答えを見ている間に次の問題をワーカーで作っておく（ターンは 1 問 3〜7 秒かかるため）。
+// ahead = { key, data（届いた返事。まだなら null）, then（届いたら呼ぶ） }。設定が変わったら key が合わず捨てる
+let ahead = null;
+const aheadKey = kind => JSON.stringify([kind, solvedOpts(kind)]);
+function prefetch() {
+  if (!rvWorker || !SOLVED(opts.kind)) return;
+  const kind = opts.kind, key = aheadKey(kind);
+  if (ahead && ahead.key === key) return;
+  const a = { key, data: null, then: null };
+  ahead = a;
+  ask(kind, solvedOpts(kind), d => { a.data = d; if (a.then) a.then(d); });
+}
+function requestRiver() {
+  const kind = opts.kind, key = aheadKey(kind), mine = {};
+  current = mine;
   const done = d => {
-    if (id !== rvId) return;   // 設定を変えた後に届いた古い問題は捨てる
+    if (current !== mine) return;   // 設定を変えた後に届いた古い問題は捨てる
+    if (d.retry) { requestRiver(); return; }   // ワーカーが落ちた: 画面の中で作り直す
     rvWait = false;
     if (d.error || !d.spot) { rvErr = d.error || '問題を作れませんでした'; rv = null; } else { rv = { ...d.spot, kind }; rvErr = null; }
     render();
   };
-  if (rvWorker) { rvWorker.onmessage = e => done(e.data); rvWorker.onerror = () => { rvWorker = null; requestRiver(); }; rvWorker.postMessage({ id, kind, opts: o }); return; }
-  setTimeout(async () => {
-    try {
-      if (kind === 'pre') { const { makePreSpot } = await import('../src/ai/drill-pre.js'); done({ spot: makePreSpot(Math.random, o) }); }
-      else if (kind === 'turn') { const { makeTurnSpot } = await import('../src/ai/drill-turn.js'); done({ spot: makeTurnSpot(Math.random, o) }); }
-      else { const { makeRiverSpot } = await import('../src/ai/drill-river.js'); done({ spot: makeRiverSpot(Math.random, o) }); }
-    }
-    catch (err) { done({ error: String(err && err.message || err) }); }
-  }, 30);
+  if (ahead && ahead.key === key) {
+    const a = ahead;
+    ahead = null;
+    if (a.data) { done(a.data); return; }
+    a.then = done;
+    return;
+  }
+  ahead = null;
+  ask(kind, solvedOpts(kind), done);
 }
+let current = null;
 
 const cardHtml = c => `<div class="card ${SUITCLS[c & 3]}"><b>${RANKS[c >> 2] === 'T' ? '10' : RANKS[c >> 2]}</b><i>${SUIT[c & 3]}</i></div>`;
 const bb = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'bb';
@@ -87,6 +126,7 @@ function answer(act) {
     rec = rv.kind === 'pre' ? addPre(rec, result) : rv.kind === 'turn' ? addTurn(rec, result) : addRiver(rec, result);
     saveDrill(STORE, rec);
     render();
+    prefetch();
     return;
   }
   if (m6 && !result) {
